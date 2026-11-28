@@ -454,14 +454,30 @@ final class Test {
 
     private static boolean placedOnTop;
 
-    /** The player on the highest block in the middle of the level, eye 1.62 above it: an open view over the level. */
+    /** The player on the highest solid non-liquid block near the middle of the level, eye 1.62 above it. */
     private static void onTop() {
         byte[] b = g.blocks();
         int nx = g.sizeX(), ny = g.sizeY(), nz = g.sizeZ();
         if (b == null || nx <= 0) return;
-        int x = nx / 2, z = nz / 2;
-        for (int y = ny - 1; y >= 0; y--)
-            if (b[(y * nz + z) * nx + x] != 0) { homePos = new float[]{x + 0.5f, y + 1 + 1.62f, z + 0.5f}; g.setPos(homePos[0], homePos[1], homePos[2]); note("player put on the surface at " + x + " " + (y + 1) + " " + z); return; }
+        int cx = nx / 2, cz = nz / 2;
+        for (int r = 0; r < Math.min(nx, nz) / 2; r += 2) {
+            for (int dx = -r; dx <= r; dx += (r == 0 ? 1 : 2)) {
+                for (int dz = -r; dz <= r; dz += (r == 0 ? 1 : 2)) {
+                    if (r > 0 && Math.abs(dx) != r && Math.abs(dz) != r) continue;
+                    int x = cx + dx, z = cz + dz;
+                    if (x < 4 || z < 4 || x >= nx - 4 || z >= nz - 4) continue;
+                    for (int y = ny - 1; y >= 0; y--) {
+                        int id = b[(y * nz + z) * nx + x] & 255;
+                        if (id == 0) continue;
+                        if (id == 8 || id == 9 || id == 10 || id == 11) break; // skip water/lava columns
+                        homePos = new float[]{x + 0.5f, y + 1 + 1.62f, z + 0.5f};
+                        g.setPos(homePos[0], homePos[1], homePos[2]);
+                        note("player put on the surface at " + x + " " + (y + 1) + " " + z);
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     // ---- the optional effects, FSR and start-on
