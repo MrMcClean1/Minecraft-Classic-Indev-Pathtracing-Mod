@@ -26,7 +26,7 @@ final class Settings {
     static final String[] VIEWS = {"Path traced", "Colours", "Normals", "Light"};
     static final int UPSCALER_BASIC = 0, UPSCALER_DLSS = 1, UPSCALER_FSR = 2;
     // trace.comp, the same bits as Alpha/Beta (pt_base.glsl) where they have them
-    static final int FX_SPARKLE = 4, FX_GODRAYS = 8, FX_WAVING = 16, FX_WAVES = 32, FX_CLOUDS = 64, FX_FASTLEAVES = 128, FX_CINEMATIC = 256;
+    static final int FX_SPARKLE = 4, FX_GODRAYS = 8, FX_WAVING = 16, FX_WAVES = 32, FX_CLOUDS = 64, FX_FASTLEAVES = 128, FX_CINEMATIC = 256, FX_FAR = 512;
 
     int preset = 1, denoiser = 2, look = 1, view = 0;
     int bounces = 2, samples = 2;
@@ -47,14 +47,15 @@ final class Settings {
     int timelapseFrames = 120, timelapseFps = 30;
     /** On when the game starts (`enabled`; on by default, as in the other versions: MrMcClean, 2026-11-22). */
     boolean startOn = true;
-    /** Optional effects, off by default here: sun shafts, snow and ice glinting in the sun, solid (Fast) leaves, cinematic shaders. */
-    boolean godRays = false, snowSparkle = false, fastLeaves = false, cinematic = false;
+    /** Optional effects: sun shafts, snow and ice glinting in the sun, solid (Fast) leaves, cinematic shaders, distant horizon terrain (on by default). */
+    boolean godRays = false, snowSparkle = false, fastLeaves = false, cinematic = false, farTerrain = true;
 
     boolean isCinematic() { return cinematic || look == 3; }
 
     int effects() {
         return (waving ? FX_WAVING : 0) | (waves ? FX_WAVES : 0) | (clouds ? FX_CLOUDS : 0) | (godRays ? FX_GODRAYS : 0)
-                | (snowSparkle ? FX_SPARKLE : 0) | (fastLeaves ? FX_FASTLEAVES : 0) | (isCinematic() ? FX_CINEMATIC : 0);
+                | (snowSparkle ? FX_SPARKLE : 0) | (fastLeaves ? FX_FASTLEAVES : 0) | (isCinematic() ? FX_CINEMATIC : 0)
+                | (farTerrain ? FX_FAR : 0);
     }
 
     /** The presets set samples, bounces and render scale, as in the other tracers. */
@@ -133,6 +134,7 @@ final class Settings {
         godRays = b(p, "fx.godRays", godRays);
         snowSparkle = b(p, "fx.snowSparkle", snowSparkle);
         cinematic = b(p, "fx.cinematic", cinematic);
+        farTerrain = b(p, "fx.farTerrain", farTerrain);
         if (p.getProperty("leaves") != null) fastLeaves = "fast".equalsIgnoreCase(p.getProperty("leaves").trim());
         renderScale = Math.max(0.25f, Math.min(1f, renderScale));
         if ("off".equalsIgnoreCase(up)) renderScale = 1f; // the others' "off": native size
@@ -152,7 +154,7 @@ final class Settings {
         p.setProperty("reflections", reflections ? "1" : "0"); p.setProperty("fx.wavingPlants", "" + waving); p.setProperty("fx.waterWaves", "" + waves);
         p.setProperty("clouds", "" + clouds); p.setProperty("heldLights", heldLight ? "2" : "0");
         p.setProperty("upscaler", upscaler == UPSCALER_DLSS ? "dlss" : upscaler == UPSCALER_FSR ? "fsr" : "basic"); p.setProperty("lowLatency", "" + lowLatency);
-        p.setProperty("enabled", "" + startOn); p.setProperty("fx.godRays", "" + godRays); p.setProperty("fx.snowSparkle", "" + snowSparkle); p.setProperty("fx.cinematic", "" + cinematic);
+        p.setProperty("enabled", "" + startOn); p.setProperty("fx.godRays", "" + godRays); p.setProperty("fx.snowSparkle", "" + snowSparkle); p.setProperty("fx.cinematic", "" + cinematic); p.setProperty("fx.farTerrain", "" + farTerrain);
         p.setProperty("leaves", fastLeaves ? "fast" : "fancy");
         p.setProperty("rayReconstruction", "" + rayReconstruction); p.setProperty("frameGeneration", "" + frameGeneration);
         p.setProperty("photo.enabled", "" + photoEnabled); p.setProperty("photo.samples", "" + photoSamples); p.setProperty("photo.aperture", "" + photoAperture);
