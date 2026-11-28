@@ -23,7 +23,8 @@ uniform ivec2 uRes;
 uniform int uFrame, uLightCount, uSamples, uBounces, uView, uEffects, uReflect;
 uniform vec3 uSunDir, uSunColor, uSkyTop, uSkyHorizon, uFogColor;
 uniform float uWaterY, uGroundY;  // around the map: the water's surface and the ground under it
-uniform float uTime, uCloudY, uCloudShadow, uFogEnd;
+uniform float uTime, uCloudY, uCloudShadow, uFogEnd, uDay;
+uniform int uDarkNights, uBorderLava;
 uniform vec4 uHeld;               // held light: position, strength (0 = none)
 uniform vec2 uJitter;             // DLSS: this frame's sub-pixel nudge, pixels (0 otherwise)
 uniform int uPointSample;         // DLSS: every sample through the jittered point (it adds frames up itself)
@@ -40,7 +41,7 @@ bool primaryWater;                // the camera ray's first surface was water (R
 const uint AIR = 0u, CUBE = 1u, CUTOUT = 2u, CROSS = 3u, WATER = 4u, LAVA = 5u, SLAB = 6u, TORCH = 7u, LOW = 8u;
 const uint EXIT = 65535u;         // leaving water (underwater rays)
 const int M_VIEW = 0, M_SHADOW = 1, M_UNDERWATER = 2, M_BOUNCE = 3;
-const int FX_SPARKLE = 4, FX_GODRAYS = 8, FX_WAVING = 16, FX_WAVES = 32, FX_CLOUDS = 64, FX_FASTLEAVES = 128, FX_CINEMATIC = 256, FX_FAR = 512; // the same bits as the Alpha/Beta tracers (FASTLEAVES/FAR: here only)
+const int FX_WET = 1, FX_HAZE = 2, FX_SPARKLE = 4, FX_GODRAYS = 8, FX_WAVING = 16, FX_WAVES = 32, FX_CLOUDS = 64, FX_FASTLEAVES = 128, FX_CINEMATIC = 256, FX_FAR = 512; // same bits as Alpha/Beta (FASTLEAVES/FAR: here only)
 const int VIEW_PATH = 0, VIEW_ALBEDO = 1, VIEW_NORMALS = 2, VIEW_LIGHT = 3;
 bool fxOn(int bit) { return (uEffects & bit) != 0; }
 
@@ -310,7 +311,8 @@ bool marchFarTerrain(vec3 ro, vec3 rd, float maxT, float tWater, float baseY, bo
             if (hasWater && hp.y < uWaterY - 0.05) return false;
             vec3 n = farNormal(hp.xz, baseY, hasWater, max(1.2, tHit * 0.008));
             uint id = 2u; // grass
-            if (hasWater && hp.y < baseY + 2.4) id = 12u; // sand shore
+            if (uBorderLava != 0) id = (n.y < 0.78 || hp.y > baseY + 18.0) ? 49u : 1u; // volcanic obsidian/stone on Indev Hell
+            else if (hasWater && hp.y < baseY + 2.4) id = 12u; // sand shore
             else if (n.y < 0.72 || hp.y > baseY + 32.0) id = 1u; // rocky cliffs and peaks
             vec4 col = farTileAvg(info[id * 8u + 2u]);
             col.rgb *= 0.88 + 0.24 * valueNoise(hp.xz * 0.055);
@@ -324,7 +326,7 @@ bool marchFarTerrain(vec3 ro, vec3 rd, float maxT, float tWater, float baseY, bo
     return false;
 }
 
-// Around the map (Classic's and Indev's edge): optional distant horizon hills, plus the water plane and ground under it.
+// Around the map (Classic's and Indev's edge): optional distant horizon hills, plus the water/lava plane and ground under it.
 bool outside(vec3 ro, vec3 rd, float maxT, int mode, inout Hit h) {
     bool hasWater = uWaterY > uGroundY;
     float tWater = -1.0;
@@ -347,9 +349,9 @@ bool outside(vec3 ro, vec3 rd, float maxT, int mode, inout Hit h) {
         if (t <= 1e-4 || t > maxT) continue;
         vec3 p = ro + rd * t;
         if (p.x >= 0.0 && p.z >= 0.0 && p.x <= float(uSize.x) && p.z <= float(uSize.z)) continue;
-        uint id = k == 0 ? 9u : (hasWater ? 7u : 2u); // inland Indev maps have grass outside, ocean maps have bedrock seabed
+        uint id = k == 0 ? (uBorderLava != 0 ? 11u : 9u) : (hasWater ? 7u : 2u); // Indev Hell lava ocean, Classic/Island water, or Inland grass
         h.t = t; h.n = vec3(0.0, rd.y < 0.0 ? 1.0 : -1.0, 0.0); h.id = id;
-        if (k == 0 && fxOn(FX_WAVES)) h.n = waveNormal(p.xz);
+        if (k == 0 && uBorderLava == 0 && fxOn(FX_WAVES)) h.n = waveNormal(p.xz);
         uint tile = info[id * 8u + 2u];
         vec4 c = tileTex(tile, fract(p.xz));
         // Blend distant infinite border tiles toward a smooth 4-point average so they never shimmer into static
@@ -405,14 +407,30 @@ float cloudAt(vec2 xz) {
 }
 vec3 cinematicSkyBase(vec3 d) {
     float up = clamp(d.y, 0.0, 1.0);
-    vec3 zenith = vec3(0.065, 0.215, 0.58);
-    vec3 horizon = vec3(0.50, 0.68, 0.88);
+    float day = clamp(uDay, 0.0, 1.0);
+    float dusk = clamp(1.0 - abs(day - 0.35) * 3.0, 0.0, 1.0);
+    vec3 zenithDay = vec3(0.065, 0.215, 0.58);
+    vec3 horizonDay = vec3(0.50, 0.68, 0.88);
+    vec3 zenithNight = vec3(0.008, 0.015, 0.045) * (uDarkNights != 0 ? 0.5 : 1.0);
+    vec3 horizonNight = vec3(0.03, 0.05, 0.11) * (uDarkNights != 0 ? 0.55 : 1.0);
+    vec3 zenith = mix(zenithNight, zenithDay, day);
+    vec3 horizon = mix(horizonNight, horizonDay, day) + vec3(0.45, 0.18, 0.05) * dusk;
+    if (uBorderLava != 0) { zenith = vec3(0.10, 0.025, 0.02); horizon = vec3(0.28, 0.08, 0.04); }
     float hFade = pow(1.0 - up, 3.2);
     vec3 col = mix(zenith, horizon, hFade);
     float ds = max(dot(d, uSunDir), 0.0);
-    col += vec3(1.0, 0.94, 0.84) * (pow(ds, 6.0) * 0.26 + pow(ds, 48.0) * 0.52) * (0.45 + 0.55 * hFade);
+    vec3 glowTint = mix(vec3(0.70, 0.78, 1.0), mix(vec3(1.0, 0.94, 0.84), vec3(1.0, 0.55, 0.24), dusk), day);
+    col += glowTint * (pow(ds, 6.0) * 0.26 + pow(ds, 48.0) * 0.52) * (0.45 + 0.55 * hFade) * (0.25 + 0.75 * day);
     if (d.y < 0.0) col = mix(col, horizon, clamp(-d.y * 4.0, 0.0, 1.0));
     return col;
+}
+float nightStars(vec3 d) {
+    if (uDay > 0.45 || d.y < 0.04 || uBorderLava != 0) return 0.0;
+    vec2 cell = floor((d.xz / (d.y + 0.35)) * 110.0);
+    float h = hash21(cell);
+    if (h < 0.992) return 0.0;
+    float tw = 0.65 + 0.35 * sin(uTime * 2.2 + h * 400.0);
+    return (1.0 - smoothstep(0.15, 0.45, uDay)) * smoothstep(0.04, 0.22, d.y) * tw * 1.4;
 }
 void volumetricClouds(vec3 ro, vec3 d, inout vec3 skyCol) {
     if (!fxOn(FX_CLOUDS) || d.y < 0.015) return;
@@ -485,8 +503,10 @@ vec3 skyView(vec3 ro, vec3 d) {
         if (ds > 0.0) {
             float disc = smoothstep(0.9988, 0.9996, ds);
             float glare = pow(ds, 180.0) * 1.4 + pow(ds, 24.0) * 0.25;
-            col += vec3(1.0, 0.96, 0.88) * (disc * 7.0 + glare);
+            vec3 discCol = uDay > 0.25 ? vec3(1.0, 0.96, 0.88) : vec3(0.75, 0.84, 1.0);
+            col += discCol * (disc * (uDay > 0.25 ? 7.0 : 2.5) + glare * (0.3 + 0.7 * uDay));
         }
+        col += vec3(0.85, 0.90, 1.0) * nightStars(d);
         volumetricClouds(ro, d, col);
         return col / max(uExposure, 0.25);
     }
@@ -496,7 +516,7 @@ vec3 skyView(vec3 ro, vec3 d) {
         float t = (uCloudY - ro.y) / d.y;
         col = mix(col, mix(uGameCloud, uGameFog, gameFog(t)), cloudAt((ro + d * t).xz));
     }
-    return displayToLight(col) + uSunColor * 6.0 * smoothstep(0.9990, 0.9996, dot(d, uSunDir));
+    return displayToLight(col) + uSunColor * 2.0 * smoothstep(0.9990, 0.9996, dot(d, uSunDir)) + vec3(0.85, 0.90, 1.0) * nightStars(d);
 }
 float cloudShade(vec3 p) {
     if (!fxOn(FX_CLOUDS) || uCloudShadow <= 0.0 || uSunDir.y <= 0.05) return 1.0;
@@ -541,6 +561,16 @@ vec3 blockLight(vec3 p, vec3 n) {
             L += vec3(1.0, 0.76, 0.50) * 6.0 * uHeld.w * c * 0.35 / (1.0 + dist * dist);
     }
     return L;
+}
+
+// Shiny block reflectance for Reflect: All (uReflect == 2), matching Beta/Alpha materials.
+bool blockReflect(uint id, out float f0, out float rough, out bool metal) {
+    f0 = 0.0; rough = 1.0; metal = false;
+    if (id == 20u || id == 79u) { f0 = 0.04; rough = 0.03; return true; }                     // glass, ice
+    if (id == 41u || id == 42u || id == 57u) { f0 = 0.65; rough = 0.08; metal = true; return true; } // gold, iron, diamond blocks
+    if (id == 49u) { f0 = 0.08; rough = 0.10; return true; }                                  // obsidian
+    if (id == 14u || id == 15u || id == 56u) { f0 = 0.14; rough = 0.16; metal = true; return true; } // gold, iron, diamond ore
+    return false;
 }
 
 // One path. Returns the light; albedo/normal/dist describe what the camera sees first, for the denoiser.
@@ -589,6 +619,48 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
         vec3 alb = h.col.rgb;
         float glow = (h.id == 50u || h.id == 51u) ? smoothstep(0.27, 0.70, max(alb.r, max(alb.g, alb.b))) : 1.0;
         float cinEmit = fxOn(FX_CINEMATIC) ? 1.85 : 1.0;
+
+        // Wet surfaces (fx.wetSurfaces): damp patches & sky-exposed glossy puddles on flat tops
+        float wetPuddle = 0.0;
+        if (fxOn(FX_WET) && mode == M_VIEW && uView != VIEW_ALBEDO && h.n.y > 0.5 && shapeOf(h.id) == CUBE && h.id != 18u && h.id != 20u && !hitOutside) {
+            float wn = valueNoise(p.xz * 0.18) * 0.65 + valueNoise(p.xz * 0.43 + vec2(11.3, 7.1)) * 0.35;
+            wetPuddle = smoothstep(0.62, 0.78, wn);
+            if (wetPuddle > 0.01) alb *= 1.0 - 0.16 * wetPuddle;
+        }
+
+        // Reflect: All (uReflect == 2) on shiny blocks (glass, ice, gold/iron/diamond, obsidian) and wet puddles
+        if (mode == M_VIEW && uView != VIEW_ALBEDO && uReflect >= 1 && !hitOutside && shapeOf(h.id) != LAVA) {
+            float rf0 = 0.0, rRough = 1.0; bool rMetal = false;
+            bool shiny = uReflect == 2 && blockReflect(h.id, rf0, rRough, rMetal);
+            float F = 0.0;
+            if (shiny) F = fresnel(rf0, dot(-rd, h.n));
+            if (wetPuddle > 0.02) {
+                float Fw = fresnel(0.025, dot(-rd, h.n)) * wetPuddle * 0.65;
+                if (Fw > F) { F = Fw; rRough = 0.02; rMetal = false; }
+            }
+            if (F > 0.01 && rnd() < F) {
+                if (primary) {
+                    normal = h.n; dist = travelled; primary = false;
+                    // Keep primary albedo deterministic across samples so temporal denoising and photo mode stay noise-free
+                    albedo = T * alb;
+                    T = rMetal ? mix(vec3(1.0), vec3(1.35), 0.75) : min(vec3(1.0) / max(alb, vec3(0.15)), vec3(4.5));
+                } else if (rMetal) {
+                    T *= mix(vec3(1.0), max(alb * 1.4, vec3(0.35)), 0.75);
+                }
+                vec3 refl = reflect(rd, h.n);
+                if (rRough > 0.005) refl = normalize(mix(refl, cosineDir(h.n), rRough));
+                if (dot(refl, h.n) <= 0.0) refl = reflect(rd, h.n);
+                float nds = dot(h.n, uSunDir);
+                if (nds > 0.0) {
+                    vec3 hv = normalize(uSunDir - rd);
+                    float spPow = mix(96.0, 24.0, rRough * 5.0);
+                    L += T * uSunColor * pow(max(dot(h.n, hv), 0.0), spPow) * 0.55 * cloudShade(p);
+                }
+                rd = refl; ro = p + h.n * 1e-3;
+                continue;
+            }
+        }
+
         if (primary) {
             primary = false;
             // the light is stored without this surface's colour (compose.comp multiplies it back), so the
@@ -616,8 +688,9 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
                         vec3 hv = normalize(uSunDir - rd);
                         L += T * uSunColor * pow(max(dot(h.n, hv), 0.0), 36.0) * 0.09 * cs;
                     }
-                    // snow sparkle (fx.snowSparkle): a few texels of snow and ice, each its own slightly tilted mirror
-                    if (bounces == 0 && fxOn(FX_SPARKLE) && (h.id == 78u || h.id == 79u || h.id == 80u) && h.n.y > 0.5) {
+                    // snow & mineral sparkle (fx.snowSparkle): tiny tilted glints on snow, ice, and shiny ores/metals
+                    bool sparkBlock = h.id == 78u || h.id == 79u || h.id == 80u || h.id == 41u || h.id == 42u || h.id == 57u || h.id == 14u || h.id == 15u || h.id == 56u;
+                    if (bounces == 0 && fxOn(FX_SPARKLE) && sparkBlock && h.n.y > 0.5) {
                         ivec3 sc = ivec3(floor(p * 16.0));
                         uint hs = pcg(uint(sc.x) * 73856093u ^ uint(sc.y) * 19349663u ^ uint(sc.z) * 83492791u);
                         if ((hs & 255u) < 16u) {
@@ -651,9 +724,14 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
     } else if (dist > 0.0 && uFogEnd > 0.0) { // Classic's linear fog, on the whole picture (compose multiplies the albedo back)
         float f = clamp((dist - uFogEnd * 0.25) / (uFogEnd * 0.75), 0.0, 1.0);
         L = mix(L, uFogColor / max(albedo, vec3(0.02)), f);
-    } else if (dist > 0.0 && hitOutside) { // fade distant horizon terrain / border plane into the game's horizon fog
-        float f = fxOn(FX_FAR) ? farFog : gameFog(dist);
-        if (f > 0.0) L = mix(L, displayToLight(uGameFog) / max(albedo, vec3(0.02)), f);
+    } else if (dist > 0.0 && (hitOutside || fxOn(FX_HAZE))) { // atmospheric haze (fx.rainHaze) + distant horizon fog fade
+        float f = hitOutside ? (fxOn(FX_FAR) ? farFog : gameFog(dist)) : 0.0;
+        if (fxOn(FX_HAZE)) {
+            float valley = exp(-max(primaryHitY - (uWaterY > -100.0 ? uWaterY : 32.0), 0.0) / 36.0);
+            float hz = (1.0 - exp(-dist * (0.0022 + 0.0030 * valley))) * 0.50;
+            f = max(f, hz);
+        }
+        if (f > 0.0) L = mix(L, displayToLight(uGameFog) / max(albedo, vec3(0.02)), clamp(f, 0.0, 1.0));
     }
     return min(L, vec3(48.0));
 }

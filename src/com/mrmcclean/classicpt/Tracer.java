@@ -67,6 +67,9 @@ final class Tracer {
     private int sx, sy, sz, scanY;
     private Object levelSeen;
     private float waterY, groundY;
+    private boolean borderLava;
+    private float lastTan = (float) Math.tan(Math.toRadians(70) / 2), lastAspect = 16f / 9f, prevTan = -1f;
+    private boolean prevThirdPerson;
     int lightCount, layersUploaded;
     double lastMs;
     boolean photo;                      // photo mode: add up until clean, then save
@@ -273,27 +276,36 @@ final class Tracer {
         Hooks.log("level on the GPU: " + sx + " x " + sy + " x " + sz + ", water around it at " + waterY + ", ground " + groundY);
     }
 
-    /** What lies around the map: Classic says (its water level, ground two below); Indev from the map's own border. */
+    /** What lies around the map: Classic says (its water level, ground two below); Indev from the map's own border (water, lava on Hell, or grass). */
     private void edges() {
+        borderLava = false;
         int wl = g.waterLevel();
         if (wl >= 0) { waterY = wl; groundY = wl - 2; return; }
-        List<Integer> ws = new ArrayList<Integer>(), gs = new ArrayList<Integer>();
+        List<Integer> ws = new ArrayList<Integer>(), ls = new ArrayList<Integer>(), gs = new ArrayList<Integer>();
         for (int i = 0; i < Math.max(sx, sz); i += 4)
             for (int side = 0; side < 4; side++) {
                 int x = side == 0 ? 0 : side == 1 ? sx - 1 : Math.min(i, sx - 1), z = side == 2 ? 0 : side == 3 ? sz - 1 : Math.min(i, sz - 1);
-                int top = -1, wtop = -1;
+                int top = -1, wtop = -1, ltop = -1;
                 for (int y = sy - 1; y >= 0 && top < 0; y--) {
                     int id = copy[(y * sz + z) * sx + x] & 255;
-                    if (id == 8 || id == 9) { if (wtop < 0) wtop = y; }
+                    if (id == 8 || id == 9 || id == 52) { if (wtop < 0) wtop = y; }
+                    else if (id == 10 || id == 11 || id == 53) { if (ltop < 0) ltop = y; }
                     else if (id != 0) top = y;
                 }
                 if (wtop >= 0) ws.add(wtop + 1);
+                if (ltop >= 0) ls.add(ltop + 1);
                 gs.add(top + 1);
             }
         Collections.sort(ws);
+        Collections.sort(ls);
         Collections.sort(gs);
         groundY = gs.isEmpty() ? 0 : gs.get(gs.size() / 2);
-        waterY = ws.size() > gs.size() / 3 ? ws.get(ws.size() / 2) : -1000;
+        if (ls.size() > gs.size() / 3 && ls.size() >= ws.size()) {
+            borderLava = true;
+            waterY = ls.get(ls.size() / 2);
+        } else {
+            waterY = ws.size() > gs.size() / 3 ? ws.get(ws.size() / 2) : -1000;
+        }
     }
 
     /** A few layers a frame: any that changed go to the GPU (blocks placed, mined, flowing). */
@@ -453,9 +465,11 @@ final class Tracer {
         else { jitX = 0f; jitY = 0f; }
 
         // camera: when tracing under the game's mobs/outline/hand during live play, read the game's actual
-        // OpenGL modelview + projection matrices so view bobbing, hurt tilt and water FOV stay pixel-locked.
+        // OpenGL modelview + projection matrices so third-person pullback (F5), view bobbing, hurt tilt and
+        // underwater FOV stay pixel-locked with entities, the player model, cracks, and block outlines.
         float[] camNow = null;
         float tan = (float) Math.tan(Math.toRadians(70) / 2);
+        boolean thirdPerson = g.thirdPerson();
         if (underGame && !Test.running() && !TimeLapse.running() && !Museum.running()) {
             camMv.clear(); camPr.clear();
             GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, camMv);
@@ -468,11 +482,12 @@ final class Tracer {
             float ey = -(m4 * tx + m5 * ty + m6 * tz);
             float ez = -(m8 * tx + m9 * ty + m10 * tz);
             float p5 = camPr.get(5);
-            if (p5 > 0.1f && Math.abs(ex - v[0]) + Math.abs(ey - v[1]) + Math.abs(ez - v[2]) < 2.5f) {
+            // Allow up to 12 blocks Manhattan distance from player eye so Indev's 4-block F5 third-person camera is accepted
+            if (p5 > 0.1f && Math.abs(ex - v[0]) + Math.abs(ey - v[1]) + Math.abs(ez - v[2]) < 12.0f) {
                 float l0 = (float) Math.sqrt(m0 * m0 + m4 * m4 + m8 * m8);
                 float l1 = (float) Math.sqrt(m1 * m1 + m5 * m5 + m9 * m9);
                 float l2 = (float) Math.sqrt(m2 * m2 + m6 * m6 + m10 * m10);
-                if (l0 > 1e-4f && l1 > 1e-4f && l2 > 1e-4f) {
+                if (l0 > 0.9f && l0 < 1.1f && l1 > 0.9f && l1 < 1.1f && l2 > 0.9f && l2 < 1.1f) {
                     camNow = new float[]{ex, ey, ez, -m2 / l2, -m6 / l2, -m10 / l2, m0 / l0, m4 / l0, m8 / l0, m1 / l1, m5 / l1, m9 / l1};
                     tan = 1f / p5;
                 }
@@ -487,10 +502,17 @@ final class Tracer {
             camNow = new float[]{v[0] - fx * 0.1f, v[1] - fy * 0.1f, v[2] - fz * 0.1f, fx, fy, fz, rx, 0, rz, ux, uy, uz};
         }
         float rx = camNow[6], rz = camNow[8];
-        boolean nvReset = !historyValid || prevCam == null
-                || Math.abs(camNow[0] - prevCam[0]) + Math.abs(camNow[1] - prevCam[1]) + Math.abs(camNow[2] - prevCam[2]) > 8f;
+        boolean camJump = prevCam != null
+                && (Math.abs(camNow[0] - prevCam[0]) + Math.abs(camNow[1] - prevCam[1]) + Math.abs(camNow[2] - prevCam[2]) > 2.5f
+                || thirdPerson != prevThirdPerson || (prevTan > 0f && Math.abs(tan - prevTan) > 0.005f));
+        if (camJump && !photo) historyValid = false;
+        prevThirdPerson = thirdPerson;
+        prevTan = tan;
+        boolean nvReset = !historyValid || prevCam == null || camJump;
         if (photo && prevCam != null && !Arrays.equals(prevCam, camNow)) { photo = false; photoTarget = null; photoThen = null; Hooks.say("Photo cancelled: the view moved"); }
         float aspect = tw / (float) th;
+        lastTan = tan;
+        lastAspect = aspect;
         int gx = (tw + 7) / 8, gy = (th + 7) / 8;
         int prev = cur;
         cur ^= 1;
@@ -505,16 +527,47 @@ final class Tracer {
         GL20.glUniform1i(loc(prog, "uBounces"), st.bounces);
         GL20.glUniform1i(loc(prog, "uView"), st.view);
         boolean farOn = st.farTerrain && !Test.running();
-        GL20.glUniform1i(loc(prog, "uEffects"), farOn ? st.effects() : (st.effects() & ~Settings.FX_FAR));
-        GL20.glUniform1i(loc(prog, "uReflect"), st.reflections ? 1 : 0);
-        float[] sun = norm(0.35f, 0.86f, 0.37f);
+        int fxMask = farOn ? st.effects() : (st.effects() & ~Settings.FX_FAR);
+        GL20.glUniform1i(loc(prog, "uEffects"), fxMask);
+        GL20.glUniform1i(loc(prog, "uReflect"), st.reflections);
+        float[] sun;
+        float sunR = 3.0f, sunG = 2.85f, sunB = 2.6f, day = 1.0f;
+        if (g.indev && !Test.running()) {
+            double rad = g.celestialAngle(partial) * Math.PI * 2.0;
+            float syDir = (float) Math.cos(rad);
+            float sxDir = (float) Math.sin(rad);
+            day = Math.max(0f, Math.min(1f, syDir * 2.0f + 0.5f));
+            if (syDir >= -0.05f) {
+                sun = norm(sxDir * 0.90f + 0.22f, Math.max(0.06f, syDir * 0.90f), 0.36f);
+                float warm = Math.max(0f, Math.min(1f, 1f - syDir * 3.2f));
+                float fade = Math.max(0f, Math.min(1f, (syDir + 0.05f) * 5.0f));
+                sunR = (3.0f + 0.35f * warm) * fade;
+                sunG = (2.85f - 1.15f * warm) * fade;
+                sunB = (2.60f - 1.65f * warm) * fade;
+            } else {
+                // Moonlight when sun is below horizon
+                sun = norm(-sxDir * 0.85f + 0.20f, Math.max(0.15f, -syDir * 0.85f), -0.32f);
+                float moonFade = Math.max(0f, Math.min(1f, (-syDir - 0.05f) * 4.0f)) * (st.darkNights ? 0.55f : 1.0f);
+                sunR = 0.26f * moonFade; sunG = 0.34f * moonFade; sunB = 0.52f * moonFade;
+            }
+            if (borderLava) { // Indev Hell theme: moody crimson overcast light
+                sunR *= 0.45f; sunG *= 0.25f; sunB *= 0.20f;
+                day = Math.min(day, 0.35f);
+            }
+        } else {
+            sun = norm(0.35f, 0.86f, 0.37f);
+        }
         GL20.glUniform3f(loc(prog, "uSunDir"), sun[0], sun[1], sun[2]);
-        GL20.glUniform3f(loc(prog, "uSunColor"), 3.0f, 2.85f, 2.6f);
-        int skyRgb = g.skyColor();
+        GL20.glUniform3f(loc(prog, "uSunColor"), sunR, sunG, sunB);
+        GL20.glUniform1f(loc(prog, "uDay"), day);
+        GL20.glUniform1i(loc(prog, "uDarkNights"), st.darkNights ? 1 : 0);
+        GL20.glUniform1i(loc(prog, "uBorderLava"), borderLava ? 1 : 0);
+        int skyRgb = g.skyColor(partial);
         float sr = lin(skyRgb >> 16), sg = lin(skyRgb >> 8), sb = lin(skyRgb);
-        GL20.glUniform3f(loc(prog, "uSkyTop"), sr * 1.8f, sg * 1.8f, sb * 1.8f); // the level's own sky colour (Classic 0x99CCFF)
-        GL20.glUniform3f(loc(prog, "uSkyHorizon"), sr * 0.6f + 0.4f, sg * 0.6f + 0.4f, sb * 0.6f + 0.4f); // towards its white fog
-        GL20.glUniform3f(loc(prog, "uFogColor"), sr * 0.6f + 0.4f, sg * 0.6f + 0.4f, sb * 0.6f + 0.4f);
+        float skyScale = st.darkNights ? (0.45f + 0.55f * day) : 1.0f;
+        GL20.glUniform3f(loc(prog, "uSkyTop"), sr * 1.8f * skyScale, sg * 1.8f * skyScale, sb * 1.8f * skyScale);
+        GL20.glUniform3f(loc(prog, "uSkyHorizon"), (sr * 0.6f + 0.4f * day) * skyScale, (sg * 0.6f + 0.4f * day) * skyScale, (sb * 0.6f + 0.4f * day) * skyScale);
+        GL20.glUniform3f(loc(prog, "uFogColor"), (sr * 0.6f + 0.4f * day) * skyScale, (sg * 0.6f + 0.4f * day) * skyScale, (sb * 0.6f + 0.4f * day) * skyScale);
         GL20.glUniform1f(loc(prog, "uWaterY"), waterY);
         GL20.glUniform1f(loc(prog, "uGroundY"), groundY);
         GL20.glUniform1f(loc(prog, "uTime"), (System.nanoTime() - start) / 1e9f);
@@ -526,7 +579,7 @@ final class Tracer {
         readGameFog(skyRgb);
         GL20.glUniform3f(loc(prog, "uGameSky"), (skyRgb >> 16 & 255) / 255f, (skyRgb >> 8 & 255) / 255f, (skyRgb & 255) / 255f);
         GL20.glUniform3f(loc(prog, "uGameFog"), gameFog[0], gameFog[1], gameFog[2]);
-        int cloudRgb = g.cloudColor();
+        int cloudRgb = g.cloudColor(partial);
         GL20.glUniform3f(loc(prog, "uGameCloud"), (cloudRgb >> 16 & 255) / 255f, (cloudRgb >> 8 & 255) / 255f, (cloudRgb & 255) / 255f);
         GL20.glUniform2f(loc(prog, "uGameFogRange"), gameFog[3], gameFog[4]);
         GL20.glUniform1f(loc(prog, "uSkyPlaneY"), sy + 10);
@@ -863,10 +916,23 @@ final class Tracer {
         photoTarget = target;
         photoThen = then;
         photoSaved = null;
+        float[] c = prevCam;
         prevCam = null; // a new view: not "the view moved"
-        float[] v = g.view(1f);
-        if (v != null) focus = focusFrom(v);
+        if (c != null && g.thirdPerson()) focus = focusFromCam(c);
+        else { float[] v = g.view(1f); if (v != null) focus = focusFrom(v); }
         resetHistory();
+    }
+
+    private float focusFromCam(float[] c) {
+        byte[] b = g.blocks();
+        int nx = g.sizeX(), ny = g.sizeY(), nz = g.sizeZ();
+        if (b == null || nx <= 0) return 16f;
+        for (double t = 0.05; t < 600; t += 0.05) {
+            int x = (int) Math.floor(c[0] + c[3] * t), y = (int) Math.floor(c[1] + c[4] * t), z = (int) Math.floor(c[2] + c[5] * t);
+            if (x < 0 || y < 0 || z < 0 || x >= nx || y >= ny || z >= nz) { if (y < 0) return (float) t; continue; }
+            if (b[(y * nz + z) * nx + x] != 0) return (float) Math.max(0.3, t);
+        }
+        return 600f;
     }
 
     /** Distance to the first block (water counts) along the view from the eye, up to 600 blocks. */
@@ -948,8 +1014,8 @@ final class Tracer {
             GL20.glUniform1i(loc(progDraw, "uColor"), 0);
             GL20.glUniform1i(loc(progDraw, "uGeom"), 1);
             GL20.glUniform1i(loc(progDraw, "uDepth"), underGame ? 1 : 0);
-            GL20.glUniform1f(loc(progDraw, "uTan"), (float) Math.tan(Math.toRadians(70) / 2));
-            GL20.glUniform1f(loc(progDraw, "uAspect"), w / (float) h);
+            GL20.glUniform1f(loc(progDraw, "uTan"), lastTan);
+            GL20.glUniform1f(loc(progDraw, "uAspect"), lastAspect);
             GL20.glUniform1f(loc(progDraw, "uA"), pm.get(10));
             GL20.glUniform1f(loc(progDraw, "uB"), pm.get(14));
         }

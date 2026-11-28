@@ -25,13 +25,17 @@ final class Settings {
     static final String[] LOOKS = {"Beta", "Traced", "Realistic", "Cinematic"};
     static final String[] VIEWS = {"Path traced", "Colours", "Normals", "Light"};
     static final int UPSCALER_BASIC = 0, UPSCALER_DLSS = 1, UPSCALER_FSR = 2;
+    static final int REFLECT_OFF = 0, REFLECT_WATER = 1, REFLECT_ALL = 2;
+    static final String[] REFLECTIONS = {"OFF", "Water", "All"};
     // trace.comp, the same bits as Alpha/Beta (pt_base.glsl) where they have them
-    static final int FX_SPARKLE = 4, FX_GODRAYS = 8, FX_WAVING = 16, FX_WAVES = 32, FX_CLOUDS = 64, FX_FASTLEAVES = 128, FX_CINEMATIC = 256, FX_FAR = 512;
+    static final int FX_WET = 1, FX_HAZE = 2, FX_SPARKLE = 4, FX_GODRAYS = 8, FX_WAVING = 16, FX_WAVES = 32, FX_CLOUDS = 64, FX_FASTLEAVES = 128, FX_CINEMATIC = 256, FX_FAR = 512;
 
     int preset = 1, denoiser = 2, look = 1, view = 0;
     int bounces = 2, samples = 2;
     float renderScale = 1f, brightness = 1f, cloudShadows = 0.55f, fogDistance = 0f;
-    boolean reflections = true, waving = false, waves = true, clouds = true, heldLight = true;
+    int reflections = REFLECT_WATER;
+    boolean waving = false, waves = true, clouds = true, heldLight = true;
+    boolean wetSurfaces = true, rainHaze = false, darkNights = false;
     int upscaler = UPSCALER_BASIC, lowLatency = 0;
     boolean rayReconstruction = false, frameGeneration = false;
     /** Sharpening after the picture is made (AMD RCAS, as the other tracers): 0 = off (the default here). */
@@ -47,15 +51,15 @@ final class Settings {
     int timelapseFrames = 120, timelapseFps = 30;
     /** On when the game starts (`enabled`; on by default, as in the other versions: MrMcClean, 2026-11-22). */
     boolean startOn = true;
-    /** Optional effects: sun shafts, snow and ice glinting in the sun, solid (Fast) leaves, cinematic shaders, distant horizon terrain (on by default). */
+    /** Optional effects: sun shafts, snow/ore sparkle, solid (Fast) leaves, cinematic shaders, distant horizon terrain (on by default). */
     boolean godRays = false, snowSparkle = false, fastLeaves = false, cinematic = false, farTerrain = true;
 
     boolean isCinematic() { return cinematic || look == 3; }
 
     int effects() {
-        return (waving ? FX_WAVING : 0) | (waves ? FX_WAVES : 0) | (clouds ? FX_CLOUDS : 0) | (godRays ? FX_GODRAYS : 0)
-                | (snowSparkle ? FX_SPARKLE : 0) | (fastLeaves ? FX_FASTLEAVES : 0) | (isCinematic() ? FX_CINEMATIC : 0)
-                | (farTerrain ? FX_FAR : 0);
+        return (wetSurfaces ? FX_WET : 0) | (rainHaze ? FX_HAZE : 0) | (waving ? FX_WAVING : 0) | (waves ? FX_WAVES : 0)
+                | (clouds ? FX_CLOUDS : 0) | (godRays ? FX_GODRAYS : 0) | (snowSparkle ? FX_SPARKLE : 0)
+                | (fastLeaves ? FX_FASTLEAVES : 0) | (isCinematic() ? FX_CINEMATIC : 0) | (farTerrain ? FX_FAR : 0);
     }
 
     /** The presets set samples, bounces and render scale, as in the other tracers. */
@@ -69,20 +73,33 @@ final class Settings {
     /** Style preset (F4, matching Alpha/Beta/Tekkit): 0 Off, 1 Beta, 2 Faithful, 3 Realistic, 4 Cinematic, -1 Custom. */
     int stylePreset(boolean enabled) {
         if (!enabled) return 0;
-        if (look == 0 && !cinematic && cloudShadows <= 0.01f && !reflections && !waving && !waves && !godRays) return 1;
-        if (look == 1 && !cinematic && Math.abs(cloudShadows - 0.55f) < 0.02f && reflections && !waving && waves && !godRays) return 2;
-        if (look == 2 && !cinematic && Math.abs(cloudShadows - 0.85f) < 0.02f && reflections && waving && waves && godRays) return 3;
-        if (look == 3 && cinematic && Math.abs(cloudShadows - 0.75f) < 0.02f && reflections && waving && waves && godRays) return 4;
+        if (look == 0 && denoiser == 1 && bounces == 1 && reflections == REFLECT_OFF && !heldLight && !cinematic
+                && cloudShadows <= 0.01f && !wetSurfaces && !rainHaze && !snowSparkle && !godRays && !waving && !waves && !darkNights) return 1;
+        if (look == 1 && denoiser == 2 && bounces == 2 && reflections == REFLECT_WATER && heldLight && !cinematic
+                && Math.abs(cloudShadows - 0.55f) < 0.02f && wetSurfaces && !rainHaze && !snowSparkle && !godRays && !waving && waves && !darkNights) return 2;
+        if (look == 2 && denoiser == 2 && bounces == 2 && reflections == REFLECT_ALL && heldLight && !cinematic
+                && Math.abs(cloudShadows - 0.85f) < 0.02f && wetSurfaces && rainHaze && snowSparkle && godRays && waving && waves && darkNights) return 3;
+        if (look == 3 && denoiser == 2 && bounces == 2 && reflections == REFLECT_ALL && heldLight && cinematic
+                && Math.abs(cloudShadows - 0.75f) < 0.02f && wetSurfaces && rainHaze && !snowSparkle && godRays && waving && waves && !darkNights) return 4;
         return -1;
     }
 
     void applyStyle(int style) {
         if (style == 0) { Hooks.enabled = false; return; }
         Hooks.enabled = true;
-        if (style == 1) { look = 0; cinematic = false; cloudShadows = 0f; reflections = false; waving = false; waves = false; godRays = false; }
-        else if (style == 2) { look = 1; cinematic = false; cloudShadows = 0.55f; reflections = true; waving = false; waves = true; godRays = false; }
-        else if (style == 3) { look = 2; cinematic = false; cloudShadows = 0.85f; reflections = true; waving = true; waves = true; godRays = true; }
-        else { look = 3; cinematic = true; cloudShadows = 0.75f; reflections = true; waving = true; waves = true; godRays = true; }
+        if (style == 1) {
+            look = 0; denoiser = 1; bounces = 1; reflections = REFLECT_OFF; heldLight = false; cloudShadows = 0f;
+            wetSurfaces = false; rainHaze = false; snowSparkle = false; godRays = false; waving = false; waves = false; cinematic = false; darkNights = false;
+        } else if (style == 2) {
+            look = 1; denoiser = 2; bounces = 2; reflections = REFLECT_WATER; heldLight = true; cloudShadows = 0.55f;
+            wetSurfaces = true; rainHaze = false; snowSparkle = false; godRays = false; waving = false; waves = true; cinematic = false; darkNights = false;
+        } else if (style == 3) {
+            look = 2; denoiser = 2; bounces = 2; reflections = REFLECT_ALL; heldLight = true; cloudShadows = 0.85f;
+            wetSurfaces = true; rainHaze = true; snowSparkle = true; godRays = true; waving = true; waves = true; cinematic = false; darkNights = true;
+        } else {
+            look = 3; denoiser = 2; bounces = 2; reflections = REFLECT_ALL; heldLight = true; cloudShadows = 0.75f;
+            wetSurfaces = true; rainHaze = true; snowSparkle = false; godRays = true; waving = true; waves = true; cinematic = true; darkNights = false;
+        }
     }
 
     private static File file() { return new File("classicpt.properties"); }
@@ -111,9 +128,16 @@ final class Settings {
         renderScale = f(p, "renderScale", renderScale); brightness = f(p, "brightness", brightness);
         cloudShadows = f(p, "cloudShadows", cloudShadows); fogDistance = f(p, "fogDistance", fogDistance);
         String rf = p.getProperty("reflections");
-        if (rf != null) { rf = rf.trim(); reflections = rf.equals("1") || rf.equals("2") || rf.equalsIgnoreCase("true"); }
+        if (rf != null) {
+            rf = rf.trim();
+            reflections = rf.equals("2") || rf.equalsIgnoreCase("all") ? REFLECT_ALL
+                    : (rf.equals("1") || rf.equalsIgnoreCase("true") || rf.equalsIgnoreCase("water") ? REFLECT_WATER : REFLECT_OFF);
+        }
         waving = b(p, "fx.wavingPlants", b(p, "wavingPlants", waving));
         waves = b(p, "fx.waterWaves", b(p, "waterWaves", waves));
+        wetSurfaces = b(p, "fx.wetSurfaces", wetSurfaces);
+        rainHaze = b(p, "fx.rainHaze", rainHaze);
+        if (p.getProperty("nights") != null) darkNights = "dark".equalsIgnoreCase(p.getProperty("nights").trim());
         clouds = b(p, "clouds", clouds);
         if (p.getProperty("heldLights") != null) heldLight = i(p, "heldLights", 2) > 0; // 0 off, 1 yours, 2 everyone's (single player: the same)
         else heldLight = b(p, "heldLight", heldLight);
@@ -151,7 +175,8 @@ final class Settings {
         p.setProperty("bounces", "" + bounces); p.setProperty("samples", "" + samples);
         p.setProperty("renderScale", "" + renderScale); p.setProperty("brightness", "" + brightness); p.setProperty("sharpen", "" + sharpen);
         p.setProperty("cloudShadows", "" + cloudShadows); p.setProperty("fogDistance", "" + fogDistance); p.setProperty("traceDistance", "" + traceDistance);
-        p.setProperty("reflections", reflections ? "1" : "0"); p.setProperty("fx.wavingPlants", "" + waving); p.setProperty("fx.waterWaves", "" + waves);
+        p.setProperty("reflections", "" + reflections); p.setProperty("fx.wavingPlants", "" + waving); p.setProperty("fx.waterWaves", "" + waves);
+        p.setProperty("fx.wetSurfaces", "" + wetSurfaces); p.setProperty("fx.rainHaze", "" + rainHaze); p.setProperty("nights", darkNights ? "dark" : "bright");
         p.setProperty("clouds", "" + clouds); p.setProperty("heldLights", heldLight ? "2" : "0");
         p.setProperty("upscaler", upscaler == UPSCALER_DLSS ? "dlss" : upscaler == UPSCALER_FSR ? "fsr" : "basic"); p.setProperty("lowLatency", "" + lowLatency);
         p.setProperty("enabled", "" + startOn); p.setProperty("fx.godRays", "" + godRays); p.setProperty("fx.snowSparkle", "" + snowSparkle); p.setProperty("fx.cinematic", "" + cinematic); p.setProperty("fx.farTerrain", "" + farTerrain);

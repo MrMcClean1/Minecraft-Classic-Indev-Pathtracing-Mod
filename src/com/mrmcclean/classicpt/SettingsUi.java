@@ -114,6 +114,8 @@ public final class SettingsUi {
             l.add(link("NVIDIA RTX...", RTX));
             l.add(link("Photo, time-lapse...", PHOTO));
         } else if (page == EFFECTS) {
+            l.add(toggle("Wet surfaces", new Get() { public float get() { return st.wetSurfaces ? 1 : 0; } }, new Set() { public void to(float v) { st.wetSurfaces = v > 0; } }));
+            l.add(toggle("Distance haze", new Get() { public float get() { return st.rainHaze ? 1 : 0; } }, new Set() { public void to(float v) { st.rainHaze = v > 0; } }));
             l.add(toggle("God rays", new Get() { public float get() { return st.godRays ? 1 : 0; } }, new Set() { public void to(float v) { st.godRays = v > 0; } }));
             l.add(toggle("Snow sparkle", new Get() { public float get() { return st.snowSparkle ? 1 : 0; } }, new Set() { public void to(float v) { st.snowSparkle = v > 0; } }));
             l.add(toggle("Waving plants", new Get() { public float get() { return st.waving ? 1 : 0; } }, new Set() { public void to(float v) { st.waving = v > 0; } }));
@@ -121,9 +123,11 @@ public final class SettingsUi {
             l.add(toggle("Clouds", new Get() { public float get() { return st.clouds ? 1 : 0; } }, new Set() { public void to(float v) { st.clouds = v > 0; } }));
             l.add(toggle("Far terrain", new Get() { public float get() { return st.farTerrain ? 1 : 0; } }, new Set() { public void to(float v) { st.farTerrain = v > 0; } }));
             l.add(toggle("Cinematic shader", new Get() { public float get() { return st.cinematic ? 1 : 0; } }, new Set() { public void to(float v) { st.cinematic = v > 0; } }));
+            l.add(button(new Label() { public String get() { return "Nights: " + (st.darkNights ? "Dark" : "Bright"); } }, new Step() { public void by(int d) { st.darkNights = !st.darkNights; } }));
             l.add(slider(new Label() { public String get() { return "Cloud shadows: " + (st.cloudShadows <= 0 ? "OFF" : Math.round(st.cloudShadows * 100) + "%"); } },
                     0f, 1f, 0.05f, new Get() { public float get() { return st.cloudShadows; } }, new Set() { public void to(float v) { st.cloudShadows = v; } }));
-            l.add(button(new Label() { public String get() { return "Reflect: " + (st.reflections ? "Water" : "OFF"); } }, new Step() { public void by(int d) { st.reflections = !st.reflections; } }));
+            l.add(button(new Label() { public String get() { return "Reflect: " + Settings.REFLECTIONS[Math.max(0, Math.min(2, st.reflections))]; } },
+                    new Step() { public void by(int d) { st.reflections = Math.floorMod(st.reflections + d, 3); } }));
             l.add(button(new Label() { public String get() { return "Torch: " + (st.heldLight ? "Yours" : "OFF"); } }, new Step() { public void by(int d) { st.heldLight = !st.heldLight; } }));
             l.add(button(new Label() { public String get() { return "Leaves: " + (st.fastLeaves ? "Fast" : "Fancy"); } }, new Step() { public void by(int d) { st.fastLeaves = !st.fastLeaves; } }));
             l.add(slider(new Label() { public String get() { return "Fog: " + (st.fogDistance <= 0 ? "OFF" : Math.round(st.fogDistance) + " blocks"); } },
@@ -150,20 +154,22 @@ public final class SettingsUi {
                     new Step() { public void by(int d) { int[] o = {24, 30, 60}; int i = 1; for (int k = 0; k < o.length; k++) if (o[k] == st.timelapseFps) i = k; st.timelapseFps = o[Math.floorMod(i + d, o.length)]; } }));
             l.add(toggle("Video (ffmpeg)", new Get() { public float get() { return st.timelapseVideo ? 1 : 0; } }, new Set() { public void to(float v) { st.timelapseVideo = v > 0; } }));
         }
-        // two columns, centred; then Done (Back on the inner pages) under them
+        // two columns, centred; then Done (Back on the inner pages) under them (auto-compact row pitch on short windows)
         int rows = (l.size() + 1) / 2;
-        int top = Math.max(24, (h - (rows + 1) * ROW - 8 - (page == RTX ? 36 : 0)) / 2);
+        int extra = page == RTX ? 36 : 0;
+        int rowStep = rows > 0 ? Math.max(BH, Math.min(ROW, (h - 20 - BH - 8 - extra) / rows)) : ROW;
+        int top = Math.max(18, (h - rows * rowStep - BH - 10 - extra) / 2);
         int left = w / 2 - BW - GAP / 2;
         for (int i = 0; i < l.size(); i++) {
             Item it = l.get(i);
             it.x = left + (i % 2) * (BW + GAP);
-            it.y = top + (i / 2) * ROW;
+            it.y = top + (i / 2) * rowStep;
             items.add(it);
         }
         done = button(new Label() { public String get() { return page == MAIN ? "Done" : "Back"; } }, null);
         done.w = 200;
         done.x = w / 2 - 100;
-        done.y = Math.min(h - BH - 4, top + rows * ROW + 6 + (page == RTX ? 36 : 0));
+        done.y = Math.min(h - BH - 4, top + rows * rowStep + 6 + extra);
         items.add(done);
     }
 
