@@ -88,14 +88,63 @@ final class Game {
     /** Classic's water level around the map; Indev keeps it elsewhere, so -1 (the tracer looks at the map's edge). */
     int waterLevel() { try { return lvWater == null ? -1 : lvWater.getInt(level); } catch (Exception e) { return -1; } }
 
-    /** The sky's colour: Classic's level says; Indev's sky is the same light blue by default. */
-    int skyColor() {
-        try { return indev ? 0x99CCFF : field(level.getClass(), "skyColor").getInt(level); } catch (Exception e) { return 0x99CCFF; }
+    /** The sky's colour: Classic's level says; Indev computes it from the level's theme and time of day. */
+    int skyColor() { return skyColor(0f); }
+
+    int skyColor(float partial) {
+        try {
+            if (indev) {
+                Object vec = level.getClass().getMethod("b", float.class).invoke(level, partial);
+                return packRgb(vec);
+            }
+            return field(level.getClass(), "skyColor").getInt(level);
+        } catch (Exception e) {
+            try { return indev ? field(level.getClass(), "v").getInt(level) : 0x99CCFF; } catch (Exception ignored) { return 0x99CCFF; }
+        }
     }
 
-    /** The clouds' colour: Classic's level says (white by default); Indev's are white. */
-    int cloudColor() {
-        try { return indev ? 0xFFFFFF : field(level.getClass(), "cloudColor").getInt(level); } catch (Exception e) { return 0xFFFFFF; }
+    /** The clouds' colour: Classic's level says; Indev scales its cloud colour by time of day. */
+    int cloudColor() { return cloudColor(0f); }
+
+    int cloudColor(float partial) {
+        try {
+            if (indev) {
+                Object vec = level.getClass().getMethod("e", float.class).invoke(level, partial);
+                return packRgb(vec);
+            }
+            return field(level.getClass(), "cloudColor").getInt(level);
+        } catch (Exception e) {
+            try { return indev ? field(level.getClass(), "x").getInt(level) : 0xFFFFFF; } catch (Exception ignored) { return 0xFFFFFF; }
+        }
+    }
+
+    /** Indev celestial angle in turns (0 = noon, 0.25 = sunset, 0.5 = midnight, 0.75 = sunrise); Classic has no cycle. */
+    float celestialAngle(float partial) {
+        if (!indev || level == null) return 0f;
+        try { return ((Float) level.getClass().getMethod("c", float.class).invoke(level, partial)).floatValue(); } catch (Exception e) { return 0f; }
+    }
+
+    /** Indev: true while F5 third-person camera is active (options field v). Classic has no third-person mode. */
+    private Field fOpts, fThirdPerson;
+    boolean thirdPerson() {
+        if (!indev) return false;
+        try {
+            if (fOpts == null) fOpts = field(mc.getClass(), "w");
+            Object opts = fOpts.get(mc);
+            if (opts == null) return false;
+            if (fThirdPerson == null) fThirdPerson = field(opts.getClass(), "v");
+            return fThirdPerson.getBoolean(opts);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static int packRgb(Object vec) throws Exception {
+        Class<?> c = vec.getClass();
+        int r = Math.max(0, Math.min(255, Math.round(field(c, "a").getFloat(vec) * 255f)));
+        int g = Math.max(0, Math.min(255, Math.round(field(c, "b").getFloat(vec) * 255f)));
+        int b = Math.max(0, Math.min(255, Math.round(field(c, "c").getFloat(vec) * 255f)));
+        return (r << 16) | (g << 8) | b;
     }
 
     Object player() {
