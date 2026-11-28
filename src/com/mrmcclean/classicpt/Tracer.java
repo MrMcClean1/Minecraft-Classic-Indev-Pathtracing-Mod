@@ -504,7 +504,8 @@ final class Tracer {
         GL20.glUniform1i(loc(prog, "uSamples"), photo ? Math.max(4, st.samples) : st.samples);
         GL20.glUniform1i(loc(prog, "uBounces"), st.bounces);
         GL20.glUniform1i(loc(prog, "uView"), st.view);
-        GL20.glUniform1i(loc(prog, "uEffects"), st.effects());
+        boolean farOn = st.farTerrain && !Test.running();
+        GL20.glUniform1i(loc(prog, "uEffects"), farOn ? st.effects() : (st.effects() & ~Settings.FX_FAR));
         GL20.glUniform1i(loc(prog, "uReflect"), st.reflections ? 1 : 0);
         float[] sun = norm(0.35f, 0.86f, 0.37f);
         GL20.glUniform3f(loc(prog, "uSunDir"), sun[0], sun[1], sun[2]);
@@ -537,7 +538,7 @@ final class Tracer {
         GL20.glUniform2f(loc(prog, "uJitter"), jitX, jitY);
         GL20.glUniform1i(loc(prog, "uPointSample"), dlssFrame || fsrFrame ? 1 : 0);
         GL20.glUniform2f(loc(prog, "uDof"), photo ? st.photoAperture : 0f, focus);
-        GL20.glUniform1f(loc(prog, "uMaxDist"), st.traceDistance > 0 ? st.traceDistance : 600f);
+        GL20.glUniform1f(loc(prog, "uMaxDist"), st.traceDistance > 0 ? st.traceDistance : (farOn ? 760f : 600f));
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, worldTex);
         GL13.glActiveTexture(GL13.GL_TEXTURE1);

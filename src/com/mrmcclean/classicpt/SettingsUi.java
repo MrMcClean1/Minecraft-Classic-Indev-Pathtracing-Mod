@@ -119,6 +119,7 @@ public final class SettingsUi {
             l.add(toggle("Waving plants", new Get() { public float get() { return st.waving ? 1 : 0; } }, new Set() { public void to(float v) { st.waving = v > 0; } }));
             l.add(toggle("Water waves", new Get() { public float get() { return st.waves ? 1 : 0; } }, new Set() { public void to(float v) { st.waves = v > 0; } }));
             l.add(toggle("Clouds", new Get() { public float get() { return st.clouds ? 1 : 0; } }, new Set() { public void to(float v) { st.clouds = v > 0; } }));
+            l.add(toggle("Far terrain", new Get() { public float get() { return st.farTerrain ? 1 : 0; } }, new Set() { public void to(float v) { st.farTerrain = v > 0; } }));
             l.add(toggle("Cinematic shader", new Get() { public float get() { return st.cinematic ? 1 : 0; } }, new Set() { public void to(float v) { st.cinematic = v > 0; } }));
             l.add(slider(new Label() { public String get() { return "Cloud shadows: " + (st.cloudShadows <= 0 ? "OFF" : Math.round(st.cloudShadows * 100) + "%"); } },
                     0f, 1f, 0.05f, new Get() { public float get() { return st.cloudShadows; } }, new Set() { public void to(float v) { st.cloudShadows = v; } }));

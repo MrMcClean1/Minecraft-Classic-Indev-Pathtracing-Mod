@@ -39,8 +39,8 @@ bool primaryWater;                // the camera ray's first surface was water (R
 
 const uint AIR = 0u, CUBE = 1u, CUTOUT = 2u, CROSS = 3u, WATER = 4u, LAVA = 5u, SLAB = 6u, TORCH = 7u, LOW = 8u;
 const uint EXIT = 65535u;         // leaving water (underwater rays)
-const int M_VIEW = 0, M_SHADOW = 1, M_UNDERWATER = 2;
-const int FX_SPARKLE = 4, FX_GODRAYS = 8, FX_WAVING = 16, FX_WAVES = 32, FX_CLOUDS = 64, FX_FASTLEAVES = 128, FX_CINEMATIC = 256; // the same bits as the Alpha/Beta tracers (FASTLEAVES: here only)
+const int M_VIEW = 0, M_SHADOW = 1, M_UNDERWATER = 2, M_BOUNCE = 3;
+const int FX_SPARKLE = 4, FX_GODRAYS = 8, FX_WAVING = 16, FX_WAVES = 32, FX_CLOUDS = 64, FX_FASTLEAVES = 128, FX_CINEMATIC = 256, FX_FAR = 512; // the same bits as the Alpha/Beta tracers (FASTLEAVES/FAR: here only)
 const int VIEW_PATH = 0, VIEW_ALBEDO = 1, VIEW_NORMALS = 2, VIEW_LIGHT = 3;
 bool fxOn(int bit) { return (uEffects & bit) != 0; }
 
@@ -154,7 +154,7 @@ bool boxHit(vec3 o, vec3 rd, vec3 lo, vec3 hi, float tMin, float tMax, out float
 bool voxel(ivec3 c, uint id, vec3 ro, vec3 rd, float tIn, float tOut, int mode, inout Hit h) {
     uint shape = shapeOf(id);
     if (shape == AIR) return false;
-    if (shape == WATER && mode != M_VIEW) return false;   // shadows and underwater rays go through water
+    if (shape == WATER && mode != M_VIEW && mode != M_BOUNCE) return false;   // shadows and underwater rays go through water
     vec3 o = ro - vec3(c);
     float tMin = max(tIn - 1e-4, 1e-4);
     if (shape == CROSS) {
@@ -240,13 +240,109 @@ bool voxel(ivec3 c, uint id, vec3 ro, vec3 rd, float tIn, float tOut, int mode, 
     return false;
 }
 
-// Around the map (Classic's and Indev's edge): a water plane, with ground under it, beyond the map's x/z edges.
+// Distant procedural horizon terrain beyond Classic/Indev's finite map border (fx.farTerrain, on by default).
+float farHeight(vec2 xz, float baseY, bool hasWater) {
+    vec2 dBox = max(max(-xz, xz - vec2(uSize.xz)), vec2(0.0));
+    float edge = length(dBox);
+    if (edge <= 1.0) return baseY - (hasWater ? 3.0 : 0.0);
+    vec2 p = xz * 0.0055;
+    float n = valueNoise(p) * 0.55
+            + valueNoise(p * 2.13 + vec2(17.3, 31.7)) * 0.30
+            + valueNoise(p * 4.41 + vec2(53.1, 11.9)) * 0.15;
+    float ridge = 1.0 - abs(valueNoise(p * 0.72 + vec2(9.4, 41.2)) * 2.0 - 1.0);
+    ridge *= ridge;
+    float farBoost = smoothstep(80.0, 320.0, edge);
+    if (hasWater) {
+        float coast = smoothstep(22.0, 95.0, edge);
+        float raw = (n - 0.38) * 28.0 + ridge * (14.0 + 26.0 * farBoost) - 3.5;
+        return baseY - 3.0 + mix(0.0, max(raw, -3.0), coast);
+    }
+    float ramp = smoothstep(4.0, 56.0, edge);
+    float raw = max(0.0, (n - 0.28) * 24.0 + ridge * (10.0 + 24.0 * farBoost));
+    return baseY + raw * ramp;
+}
+
+vec3 farNormal(vec2 xz, float baseY, bool hasWater, float eps) {
+    float hL = farHeight(xz - vec2(eps, 0.0), baseY, hasWater);
+    float hR = farHeight(xz + vec2(eps, 0.0), baseY, hasWater);
+    float hD = farHeight(xz - vec2(0.0, eps), baseY, hasWater);
+    float hU = farHeight(xz + vec2(0.0, eps), baseY, hasWater);
+    return normalize(vec3(hL - hR, 2.0 * eps, hD - hU));
+}
+
+vec4 farTileAvg(uint tile) {
+    return (tileTex(tile, vec2(0.25, 0.25)) + tileTex(tile, vec2(0.75, 0.25))
+          + tileTex(tile, vec2(0.25, 0.75)) + tileTex(tile, vec2(0.75, 0.75))) * 0.25;
+}
+
+bool marchFarTerrain(vec3 ro, vec3 rd, float maxT, float tWater, float baseY, bool hasWater, inout Hit h) {
+    float maxH = baseY + 58.0;
+    if (ro.y > maxH && rd.y >= 0.0) return false;
+    float tStart = 0.5;
+    if (ro.x >= 0.0 && ro.x <= float(uSize.x) && ro.z >= 0.0 && ro.z <= float(uSize.z)) {
+        vec2 safeRd = vec2(abs(rd.x) < 1e-6 ? 1e-6 : rd.x, abs(rd.z) < 1e-6 ? 1e-6 : rd.z);
+        vec2 invXZ = 1.0 / safeRd;
+        vec2 t0 = -ro.xz * invXZ, t1 = (vec2(uSize.xz) - ro.xz) * invXZ;
+        vec2 tf = max(t0, t1);
+        tStart = max(min(tf.x, tf.y), 0.0) + 0.5;
+    }
+    if (ro.y > maxH && rd.y < -1e-4) tStart = max(tStart, (maxH - ro.y) / rd.y);
+    float tLim = maxT;
+    if (tWater > 0.0) tLim = min(tLim, tWater);
+    if (rd.y > 1e-4) tLim = min(tLim, (maxH - ro.y) / rd.y);
+    if (tStart >= tLim) return false;
+
+    float tPrev = tStart;
+    float t = tStart;
+    for (int i = 0; i < 52; i++) {
+        vec3 p = ro + rd * t;
+        float fh = farHeight(p.xz, baseY, hasWater);
+        if (p.y <= fh) {
+            float lo = tPrev, hi = t;
+            for (int r = 0; r < 5; r++) {
+                float mid = 0.5 * (lo + hi);
+                vec3 mp = ro + rd * mid;
+                if (mp.y <= farHeight(mp.xz, baseY, hasWater)) hi = mid; else lo = mid;
+            }
+            float tHit = hi;
+            vec3 hp = ro + rd * tHit;
+            if (hp.x >= 0.0 && hp.z >= 0.0 && hp.x <= float(uSize.x) && hp.z <= float(uSize.z)) return false;
+            if (hasWater && hp.y < uWaterY - 0.05) return false;
+            vec3 n = farNormal(hp.xz, baseY, hasWater, max(1.2, tHit * 0.008));
+            uint id = 2u; // grass
+            if (hasWater && hp.y < baseY + 2.4) id = 12u; // sand shore
+            else if (n.y < 0.72 || hp.y > baseY + 32.0) id = 1u; // rocky cliffs and peaks
+            vec4 col = farTileAvg(info[id * 8u + 2u]);
+            col.rgb *= 0.88 + 0.24 * valueNoise(hp.xz * 0.055);
+            h.t = tHit; h.n = n; h.id = id; h.col = col;
+            return true;
+        }
+        if (t >= tLim) break;
+        tPrev = t;
+        t = min(tLim, t + max(2.2, (t - tStart) * 0.036 + 1.4));
+    }
+    return false;
+}
+
+// Around the map (Classic's and Indev's edge): optional distant horizon hills, plus the water plane and ground under it.
 bool outside(vec3 ro, vec3 rd, float maxT, int mode, inout Hit h) {
-    if (abs(rd.y) < 1e-5) return false;
     bool hasWater = uWaterY > uGroundY;
+    float tWater = -1.0;
+    if (hasWater && (mode == M_VIEW || mode == M_BOUNCE) && abs(rd.y) >= 1e-5) {
+        float tw = (uWaterY - ro.y) / rd.y;
+        if (tw > 1e-4 && tw <= maxT) {
+            vec3 wp = ro + rd * tw;
+            if (wp.x < 0.0 || wp.z < 0.0 || wp.x > float(uSize.x) || wp.z > float(uSize.z)) tWater = tw;
+        }
+    }
+    if (mode == M_VIEW && fxOn(FX_FAR) && uGroundY > 0.5) {
+        float baseY = hasWater ? uWaterY : uGroundY;
+        if (marchFarTerrain(ro, rd, maxT, tWater, baseY, hasWater, h)) return true;
+    }
+    if (abs(rd.y) < 1e-5) return false;
     for (int k = 0; k < 2; k++) {
         float y = k == 0 ? uWaterY : uGroundY;
-        if (k == 0 && (mode != M_VIEW || !hasWater)) continue;
+        if (k == 0 && ((mode != M_VIEW && mode != M_BOUNCE) || !hasWater)) continue;
         float t = (y - ro.y) / rd.y;
         if (t <= 1e-4 || t > maxT) continue;
         vec3 p = ro + rd * t;
@@ -258,8 +354,7 @@ bool outside(vec3 ro, vec3 rd, float maxT, int mode, inout Hit h) {
         vec4 c = tileTex(tile, fract(p.xz));
         // Blend distant infinite border tiles toward a smooth 4-point average so they never shimmer into static
         if (t > 24.0) {
-            vec4 avg = (tileTex(tile, vec2(0.25, 0.25)) + tileTex(tile, vec2(0.75, 0.25))
-                      + tileTex(tile, vec2(0.25, 0.75)) + tileTex(tile, vec2(0.75, 0.75))) * 0.25;
+            vec4 avg = farTileAvg(tile);
             c = mix(c, avg, smoothstep(24.0, 96.0, t));
         }
         h.col = c;
@@ -460,7 +555,8 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
     vec3 primDir = rd;
     for (int step = 0; step < 8 && bounces <= uBounces; step++) {
         Hit h;
-        if (!trace(ro, rd, bounces == 0 ? uMaxDist : 600.0, mode, h)) {
+        int traceMode = (bounces == 0 || mode != M_VIEW) ? mode : M_BOUNCE;
+        if (!trace(ro, rd, bounces == 0 ? uMaxDist : 600.0, traceMode, h)) {
             L += T * (bounces == 0 ? skyView(ro, rd) : sky(rd));
             break;
         }
@@ -542,20 +638,21 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
         ro = p + h.n * 1e-3;
         bounces++;
     }
+    float farFog = smoothstep(140.0, 680.0, dist) * 0.65 + smoothstep(620.0, 760.0, dist) * 0.35;
     if (dist > 0.0 && fxOn(FX_CINEMATIC)) {
         // Height-based valley mist & aerial perspective veiling distant terrain and map edges
         float valley = exp(-max(primaryHitY - (uWaterY > -100.0 ? uWaterY : 32.0), 0.0) / 34.0);
         float mist = (1.0 - exp(-dist * (0.0036 + 0.0048 * valley))) * 0.78;
         if (uFogEnd > 0.0) mist = max(mist, clamp((dist - uFogEnd * 0.25) / (uFogEnd * 0.75), 0.0, 1.0));
-        if (hitOutside) mist = max(mist, gameFog(dist));
+        if (hitOutside) mist = max(mist, fxOn(FX_FAR) ? farFog : gameFog(dist));
         vec3 mistCol = cinematicSkyBase(normalize(vec3(primDir.x, max(primDir.y, 0.03), primDir.z)));
         mistCol += vec3(1.0, 0.94, 0.82) * pow(max(dot(primDir, uSunDir), 0.0), 6.0) * 0.22;
         L = mix(L, (mistCol / max(uExposure, 0.25)) / max(albedo, vec3(0.02)), clamp(mist, 0.0, 1.0));
     } else if (dist > 0.0 && uFogEnd > 0.0) { // Classic's linear fog, on the whole picture (compose multiplies the albedo back)
         float f = clamp((dist - uFogEnd * 0.25) / (uFogEnd * 0.75), 0.0, 1.0);
         L = mix(L, uFogColor / max(albedo, vec3(0.02)), f);
-    } else if (dist > 0.0 && hitOutside) { // fade the infinite plane outside the map into the game's horizon fog
-        float f = gameFog(dist);
+    } else if (dist > 0.0 && hitOutside) { // fade distant horizon terrain / border plane into the game's horizon fog
+        float f = fxOn(FX_FAR) ? farFog : gameFog(dist);
         if (f > 0.0) L = mix(L, displayToLight(uGameFog) / max(albedo, vec3(0.02)), f);
     }
     return min(L, vec3(48.0));
