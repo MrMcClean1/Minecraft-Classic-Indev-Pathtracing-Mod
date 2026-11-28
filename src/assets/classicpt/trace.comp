@@ -479,18 +479,26 @@ vec3 sky(vec3 d) {
     if (d.y < 0.0) c = uSkyHorizon * 0.8;
     return c;
 }
-// compose.comp backwards (the Look, exposure and brightness, ACES, gamma): the light that comes out as display colour s
+// compose.comp backwards (the Look, exposure and brightness, extended Reinhard, gamma): the light that comes out as display colour s
 vec3 displayToLight(vec3 s) {
     vec3 y = pow(clamp(s, vec3(0.0), vec3(0.995)), vec3(2.2));
-    // ACES: y = x(2.51x + 0.03) / (x(2.43x + 0.59) + 0.14), solved for x
-    vec3 a = 2.43 * y - 2.51, b = 0.59 * y - 0.03, c = 0.14 * y;
-    vec3 x = (-b - sqrt(max(b * b - 4.0 * a * c, vec3(0.0)))) / (2.0 * a);
-    x = max(x, vec3(0.0)) / max(uExposure * uBrightness, 1e-3);
+    // Extended Reinhard on luminance (W = 6.0): Lout = L * (1 + L / 36) / (1 + L)
+    float Lout = dot(y, vec3(0.2126, 0.7152, 0.0722));
+    if (Lout <= 1e-5) return vec3(0.0);
+    float b = 1.0 - Lout;
+    float L = (-b + sqrt(max(b * b + Lout * (4.0 / 36.0), 0.0))) * 18.0;
+    vec3 x = y * (L / Lout);
+    x = max(x, vec3(0.0)) / max(uExposure * uBrightness * 1.15, 1e-3);
     if (uLook == 0) { // c * 0.8 + 0.35 * dot(c, 0.333) + 0.08
         float m = (dot(x, vec3(1.0 / 3.0)) - 0.08) / (0.8 + 0.35 * 0.999);
         x = (x - 0.35 * 0.999 * m - 0.08) / 0.8;
-    } else if (uLook == 2) x = pow(x, vec3(1.0 / 1.15));
-    else if (uLook == 3) x = pow(x, vec3(1.0 / 1.08));
+    } else if (uLook == 2) {
+        float lx = dot(x, vec3(0.2126, 0.7152, 0.0722));
+        if (lx > 1e-5) x *= pow(lx, 1.0 / 1.15) / lx;
+    } else if (uLook == 3) {
+        float lx = dot(x, vec3(0.2126, 0.7152, 0.0722));
+        if (lx > 1e-5) x *= pow(lx, 1.0 / 1.06) / lx;
+    }
     return max(x, vec3(0.0));
 }
 float gameFog(float t) { return clamp((t - uGameFogRange.x) / max(uGameFogRange.y - uGameFogRange.x, 1.0), 0.0, 1.0); }
@@ -620,12 +628,18 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
         float glow = (h.id == 50u || h.id == 51u) ? smoothstep(0.27, 0.70, max(alb.r, max(alb.g, alb.b))) : 1.0;
         float cinEmit = fxOn(FX_CINEMATIC) ? 1.85 : 1.0;
 
-        // Wet surfaces (fx.wetSurfaces): damp patches & sky-exposed glossy puddles on flat tops
+        // Wet surfaces (fx.wetSurfaces): damp shoreline stone/sand/dirt next to water (never speckles dry sunny hilltops)
         float wetPuddle = 0.0;
         if (fxOn(FX_WET) && mode == M_VIEW && uView != VIEW_ALBEDO && h.n.y > 0.5 && shapeOf(h.id) == CUBE && h.id != 18u && h.id != 20u && !hitOutside) {
-            float wn = valueNoise(p.xz * 0.18) * 0.65 + valueNoise(p.xz * 0.43 + vec2(11.3, 7.1)) * 0.35;
-            wetPuddle = smoothstep(0.62, 0.78, wn);
-            if (wetPuddle > 0.01) alb *= 1.0 - 0.16 * wetPuddle;
+            ivec3 bc = ivec3(floor(p - vec3(0.0, 0.05, 0.0)));
+            bool nearWater = isWater(blockAt(bc + ivec3(1, 0, 0))) || isWater(blockAt(bc + ivec3(-1, 0, 0)))
+                          || isWater(blockAt(bc + ivec3(0, 0, 1))) || isWater(blockAt(bc + ivec3(0, 0, -1)))
+                          || isWater(blockAt(bc + ivec3(1, -1, 0))) || isWater(blockAt(bc + ivec3(-1, -1, 0)))
+                          || isWater(blockAt(bc + ivec3(0, -1, 1))) || isWater(blockAt(bc + ivec3(0, -1, -1)));
+            if (nearWater) {
+                wetPuddle = 0.55;
+                alb *= 0.84;
+            }
         }
 
         // Reflect: All (uReflect == 2) on shiny blocks (glass, ice, gold/iron/diamond, obsidian) and wet puddles
@@ -700,9 +714,9 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
                     }
                 }
                 if (fxOn(FX_CINEMATIC) && isFoliage && bounces == 0) {
-                    // Backlit leaf & grass subsurface translucency
-                    float back = pow(max(dot(rd, uSunDir), 0.0), 3.0) * 0.40 + max(0.0, -nd) * 0.16;
-                    L += T * uSunColor * vec3(0.88, 1.08, 0.48) * back * cs;
+                    // Subtle warm backlit leaf & grass subsurface translucency (neutral tint so leaves never look neon)
+                    float back = pow(max(dot(rd, uSunDir), 0.0), 3.0) * 0.16 + max(0.0, -nd) * 0.06;
+                    L += T * uSunColor * vec3(0.96, 0.96, 0.88) * back * cs;
                 }
             }
         }
