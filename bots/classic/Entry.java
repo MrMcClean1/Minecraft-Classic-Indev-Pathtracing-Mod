@@ -38,11 +38,22 @@ public final class Entry {
 
     public static Object entity(Object level, String id) { return null; }
 
+    public static void chat(String s) { ChatLines.add(s); }
+
     /** What the player typed (the chat box's Enter). */
     static void said(Minecraft mc, String msg) {
         if (msg.trim().isEmpty() || mc.player == null) return;
+        if (tryPresetCommand(msg)) return;
         net.minecraft.entity.mob.player.PlayerEntity p = mc.player;
         if (!msg.trim().toLowerCase(java.util.Locale.ROOT).startsWith("/bot")) Bots.broadcast(Names.world(p), "<" + p.name + "> " + msg);
         Bots.chat(p, msg);
+    }
+
+    private static boolean tryPresetCommand(String msg) {
+        if (!msg.trim().toLowerCase(java.util.Locale.ROOT).startsWith("/preset")) return false;
+        try {
+            Class<?> h = Class.forName("com.mrmcclean.classicpt.Hooks", false, Entry.class.getClassLoader());
+            return Boolean.TRUE.equals(h.getMethod("presetCommand", String.class).invoke(null, msg));
+        } catch (Throwable t) { return false; }
     }
 }

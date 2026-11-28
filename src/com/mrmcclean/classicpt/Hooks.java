@@ -20,6 +20,7 @@ public final class Hooks {
     static boolean enabled;
     private static final boolean[] wasDown = new boolean[KEYS.length];
     private static boolean broken;
+    private static Object greetedLevel;
 
     private static boolean setup(Object owner) {
         if (broken) return false;
@@ -139,7 +140,15 @@ public final class Hooks {
     }
 
     private static void trace(float partial, boolean under) {
-        if (!Test.running() && !Museum.running() && Keyboard.isCreated() && game.noScreen()) keys();
+        if (!Test.running() && !Museum.running() && Keyboard.isCreated() && game.noScreen()) {
+            keys();
+            Object lv = game.level();
+            if (lv != null && lv != greetedLevel) {
+                greetedLevel = lv;
+                int sp = tracer.settings.stylePreset(enabled);
+                say("Path tracer presets (F4 / /preset, F12 settings): " + Settings.styleList(sp, game.indev));
+            }
+        }
         Test.beforeTrace(partial);
         TimeLapse.beforeTrace(game, tracer); // a recording time-lapse holds the camera on its path
         Museum.beforeTrace(game);
@@ -173,11 +182,11 @@ public final class Hooks {
                 int cur = s.stylePreset(enabled);
                 int next = cur < 0 ? 2 : (cur + 1) % Settings.STYLES.length;
                 s.applyStyle(next);
-                say("Path tracer preset: " + Settings.STYLES[next] + (next == 0 ? " (game renderer)" : ""));
+                announcePreset(next);
                 break;
             }
             case 2: s.denoiser = (s.denoiser + 1) % 3; say("Path tracer denoiser: " + Settings.DENOISERS[s.denoiser]); break;
-            case 3: s.look = (s.look + 1) % Settings.LOOKS.length; s.cinematic = s.look == 3; say("Path tracer look: " + Settings.LOOKS[s.look]); break;
+            case 3: s.look = (s.look + 1) % Settings.LOOKS.length; s.cinematic = s.look == 3; say("Path tracer look: " + Settings.lookName(s.look, game != null && game.indev)); break;
             case 4:
                 if (!s.photoEnabled) say("Photo mode is off: photo.enabled=true in classicpt.properties");
                 else if (enabled) tracer.startPhoto(); else say("Photo mode needs the path tracer on (F7)");
@@ -201,9 +210,43 @@ public final class Hooks {
         say("Path tracer: " + (enabled ? "ON" : "OFF") + (tracer.failed ? " (" + tracer.status + ")" : ""));
     }
 
+    static void announcePreset(int idx) {
+        boolean indev = game != null && game.indev;
+        String renderer = indev ? " (Indev's renderer)" : " (Classic's renderer)";
+        say("Path tracer preset: " + Settings.styleName(idx, indev) + (idx == 0 ? renderer : "") + " [" + Settings.styleList(idx, indev) + "]");
+    }
+
+    /** Chat command /preset [name] (or /presets): lists all presets or switches straight to one. */
+    public static boolean presetCommand(String raw) {
+        if (raw == null || tracer == null) return false;
+        String m = raw.trim();
+        String low = m.toLowerCase();
+        if (!low.startsWith("/preset") && !low.startsWith("/presets")) return false;
+        boolean indev = game != null && game.indev;
+        String arg = m.replaceFirst("(?i)^/presets?\\s*", "").trim();
+        if (arg.isEmpty()) {
+            int cur = tracer.settings.stylePreset(enabled);
+            say("Presets (F4 or /preset <name>): " + Settings.styleList(cur, indev));
+            say("  Off: game renderer | " + (indev ? "Indev" : "Classic") + ": flat vanilla look | Faithful: soft shadows & water | Realistic: all reflections, haze & dark nights | Cinematic: volumetric clouds, bloom & caustics");
+            return true;
+        }
+        int idx = Settings.styleByName(arg);
+        if (idx < 0) {
+            say("Unknown preset \"" + arg + "\". Try: " + Settings.styleList(-1, indev));
+            return true;
+        }
+        tracer.settings.applyStyle(idx);
+        tracer.settings.save();
+        tracer.resetHistory();
+        announcePreset(idx);
+        return true;
+    }
+
     static void say(String s) {
         log(s);
-        if (game != null && !Test.running() && !Museum.running()) game.message(s);
+        if (game != null && !Test.running() && !Museum.running()) {
+            if (!Bots.chat(game, s)) game.message(s);
+        }
     }
 
     static void log(String s) { System.out.println("[ClassicPT] " + s); }

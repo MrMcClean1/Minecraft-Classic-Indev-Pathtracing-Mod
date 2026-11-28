@@ -20,10 +20,41 @@ import java.util.Properties;
  */
 final class Settings {
     static final String[] PRESETS = {"Fast", "Standard", "Fancy"};
-    static final String[] STYLES = {"Off", "Beta", "Faithful", "Realistic", "Cinematic"};
+    static final String[] STYLES = {"Off", "Classic", "Faithful", "Realistic", "Cinematic"};
     static final String[] DENOISERS = {"OFF", "Standard", "Advanced"};
-    static final String[] LOOKS = {"Beta", "Traced", "Realistic", "Cinematic"};
+    static final String[] LOOKS = {"Classic", "Traced", "Realistic", "Cinematic"};
     static final String[] VIEWS = {"Path traced", "Colours", "Normals", "Light"};
+
+    static String styleName(int idx, boolean indev) {
+        if (idx < 0 || idx >= STYLES.length) return "Custom";
+        return idx == 1 ? (indev ? "Indev" : "Classic") : STYLES[idx];
+    }
+
+    static String lookName(int idx, boolean indev) {
+        if (idx < 0 || idx >= LOOKS.length) return "Custom";
+        return idx == 0 ? (indev ? "Indev" : "Classic") : LOOKS[idx];
+    }
+
+    static String styleList(int active, boolean indev) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < STYLES.length; i++) {
+            if (i > 0) sb.append(" | ");
+            String n = styleName(i, indev);
+            sb.append(i == active ? "*" + n + "*" : n);
+        }
+        return sb.toString();
+    }
+
+    static int styleByName(String word) {
+        if (word == null) return -1;
+        String w = word.trim().toLowerCase();
+        if (w.equals("off") || w.equals("0")) return 0;
+        if (w.equals("classic") || w.equals("indev") || w.equals("beta") || w.equals("vanilla") || w.equals("1")) return 1;
+        if (w.equals("faithful") || w.equals("default") || w.equals("2")) return 2;
+        if (w.equals("realistic") || w.equals("3")) return 3;
+        if (w.equals("cinematic") || w.equals("4")) return 4;
+        return -1;
+    }
     static final int UPSCALER_BASIC = 0, UPSCALER_DLSS = 1, UPSCALER_FSR = 2;
     static final int REFLECT_OFF = 0, REFLECT_WATER = 1, REFLECT_ALL = 2;
     static final String[] REFLECTIONS = {"OFF", "Water", "All"};
