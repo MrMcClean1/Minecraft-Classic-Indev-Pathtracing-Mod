@@ -31,6 +31,21 @@ public final class Names {
     /** Breaks by hand with drops: everything in Classic but bedrock. */
     static boolean handMineable(Block b) { return b.id != 7; }
 
+    /** A bot put a block down: its sound, as a player's (sounds in classicbots.properties). */
+    static void placed(net.minecraft.world.World w, int x, int y, int z, int id) {
+        Block b = id > 0 && id < Block.BY_ID.length ? Block.BY_ID[id] : null;
+        if (BotConfig.sounds && w != null && b != null && b.soundType != null) w.playSoundf("step." + b.soundType.obf$name, x + 0.5F, y + 0.5F, z + 0.5F, 1.0F, 0.8F);
+    }
+
+    /** A bot hitting a block it's breaking: the tap a player's digging makes. */
+    static void digging(net.minecraft.world.World w, int x, int y, int z, int id) {
+        Block b = id > 0 && id < Block.BY_ID.length ? Block.BY_ID[id] : null;
+        if (BotConfig.sounds && w != null && b != null && b.soundType != null) w.playSoundf("step." + b.soundType.obf$name, x + 0.5F, y + 0.5F, z + 0.5F, 0.25F, 0.5F);
+    }
+
+    /** A bot's footsteps, as a player's, unless sounds=false. */
+    static void footsteps(BotEntity e) { e.obf$makeStepSound = BotConfig.sounds; }
+
     static void breakEffect(net.minecraft.world.World w, int x, int y, int z, int id, int meta) {
         Block b = id > 0 && id < Block.BY_ID.length ? Block.BY_ID[id] : null;
         if (b != null && b.soundType != null) w.playSoundf("step." + b.soundType.obf$name, x + 0.5F, y + 0.5F, z + 0.5F, 1.0F, 0.8F);

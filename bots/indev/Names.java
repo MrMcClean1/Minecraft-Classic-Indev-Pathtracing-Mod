@@ -49,6 +49,26 @@ public final class Names {
         return m != Material.STONE && m != Material.IRON; // Indev has no snow
     }
 
+    /** A bot put a block down: its sound, as a player's (sounds in classicbots.properties). */
+    static void placed(net.minecraft.world.World w, int x, int y, int z, int id) {
+        Block b = id > 0 && id < Block.BY_ID.length ? Block.BY_ID[id] : null;
+        if (BotConfig.sounds && w != null && b != null && b.sounds != null) w.playSound(x + 0.5, y + 0.5, z + 0.5, b.sounds.getBreakSound(), (b.sounds.volume + 1.0F) / 2.0F, b.sounds.pitch * 0.8F);
+    }
+
+    /** A bot hitting a block it's breaking: the tap a player's digging makes. */
+    static void digging(net.minecraft.world.World w, int x, int y, int z, int id) {
+        Block b = id > 0 && id < Block.BY_ID.length ? Block.BY_ID[id] : null;
+        if (BotConfig.sounds && w != null && b != null && b.sounds != null) w.playSound(x + 0.5, y + 0.5, z + 0.5, b.sounds.getBreakSound(), (b.sounds.volume + 1.0F) / 8.0F, b.sounds.pitch * 0.5F);
+    }
+
+    /** A bot's footsteps, as a player's, unless sounds=false (Indev's Entity.A, protected). */
+    static void footsteps(BotEntity e) {
+        if (stepField == null) try { stepField = net.minecraft.entity.Entity.class.getDeclaredField("A"); stepField.setAccessible(true); } catch (Throwable t) { stepField = NO_FIELD; }
+        if (stepField != NO_FIELD) try { stepField.setBoolean(e, BotConfig.sounds); } catch (Throwable ignored) {}
+    }
+    private static java.lang.reflect.Field stepField;
+    private static final java.lang.reflect.Field NO_FIELD = BotConfig.class.getDeclaredFields()[0];
+
     static void breakEffect(net.minecraft.world.World w, int x, int y, int z, int id, int meta) {
         Block b = id > 0 && id < Block.BY_ID.length ? Block.BY_ID[id] : null;
         if (b != null) w.playSound(x + 0.5, y + 0.5, z + 0.5, b.sounds.getBreakSound(), (b.sounds.volume + 1.0F) / 2.0F, b.sounds.pitch * 0.8F);
