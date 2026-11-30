@@ -614,6 +614,7 @@ final class Tracer {
         GL20.glUniform1f(loc(prog, "uDay"), day);
         GL20.glUniform1i(loc(prog, "uDarkNights"), st.darkNights ? 1 : 0);
         GL20.glUniform1i(loc(prog, "uBorderLava"), borderLava ? 1 : 0);
+        GL20.glUniform1i(loc(prog, "uIndev"), g.indev ? 1 : 0);
         int skyRgb = g.skyColor(partial);
         float sr = lin(skyRgb >> 16), sg = lin(skyRgb >> 8), sb = lin(skyRgb);
         float skyScale = st.darkNights ? (0.45f + 0.55f * day) : 1.0f;

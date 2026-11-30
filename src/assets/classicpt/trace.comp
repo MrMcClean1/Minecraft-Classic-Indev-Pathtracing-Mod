@@ -28,6 +28,7 @@ uniform vec3 uSunDir, uSunColor, uSkyTop, uSkyHorizon, uFogColor;
 uniform float uWaterY, uGroundY;  // around the map: the water's surface and the ground under it
 uniform float uTime, uCloudY, uCloudShadow, uFogEnd, uDay;
 uniform int uDarkNights, uBorderLava;
+uniform int uIndev;                // 1 Indev, 0 Classic 0.30 (Classic's styles lift its shadows the way the game shades)
 uniform vec4 uHeld;               // held light: position, strength (0 = none)
 uniform vec2 uJitter;             // DLSS: this frame's sub-pixel nudge, pixels (0 otherwise)
 uniform int uPointSample;         // DLSS: every sample through the jittered point (it adds frames up itself)
@@ -590,7 +591,8 @@ vec3 blockLight(vec3 p, vec3 n) {
         float c = dot(n, d);
         Hit s;
         if (c > 0.0 && dist < 24.0 && !trace(p + n * 1e-3, d, dist - 0.55, M_SHADOW, s))
-            L += emission(uint(l.w)) * c * float(min(uLightCount, 6)) * 0.35 / (1.0 + dist * dist) * (1.0 - smoothstep(8.0, 15.0, dist)); // fades by 15 blocks as the game's light; a lava lake isn't 30 lamps
+            L += emission(uint(l.w)) * c * float(min(uLightCount, 6)) * 0.35 / (1.0 + dist * dist) * (1.0 - smoothstep(8.0, 15.0, dist)) // fades by 15 blocks as the game's light; a lava lake isn't 30 lamps
+               * (uIndev == 0 && !fxOn(FX_CINEMATIC) && uLook <= 1 ? (uLook == 0 ? 0.3 : 0.6) : 1.0); // Classic has no light from blocks: its styles keep lamps faint
     }
     if (uHeld.w > 0.0) { // the torch in your hand
         vec3 d = uHeld.xyz - p;
@@ -642,21 +644,23 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
             primaryHitY = p.y; primaryP = p;
             if (p.x < 0.0 || p.z < 0.0 || p.x > float(uSize.x) || p.z > float(uSize.z)) hitOutside = true;
         }
-        if (mode == M_UNDERWATER) T *= exp(-h.t * (fxOn(FX_CINEMATIC) ? vec3(0.32, 0.11, 0.075) : vec3(0.30, 0.09, 0.06)));
+        if (mode == M_UNDERWATER) T *= exp(-h.t * (fxOn(FX_CINEMATIC) ? vec3(0.32, 0.11, 0.075) : uLook <= 1 ? vec3(0.30, 0.13, 0.05) : vec3(0.30, 0.09, 0.06))); // Classic/Indev and Faithful: the bed shows through clearly, a little bluer deeper (the game draws it darker)
         if (h.id == EXIT) { mode = M_VIEW; ro = p + rd * 1e-3; continue; }
         if (mode == M_VIEW && isWater(h.id)) {
             if (primary) { normal = h.n; dist = travelled; primary = false; primaryWater = true; } // water: no texture to take out
             // as Beta PT's water: its own colour on the surface, lit by the sky and the sun, laid over what's beneath,
             // and the reflection blended in by the angle (both every sample, not picked at random: no grain)
             bool vanilla = uLook <= 1 && !fxOn(FX_CINEMATIC); // Beta and Faithful: clear water, lightly tinted (as Tekkit's); Realistic, Cinematic deeper
-            // (the clear water leans cyan, as Tekkit's: the game's deep blue over sand and grass came out lilac)
-            vec3 wCol = fxOn(FX_CINEMATIC) ? mix(h.col.rgb, vec3(0.04, 0.14, 0.17), 0.58) : vanilla ? mix(h.col.rgb, vec3(0.16, 0.42, 0.52), 0.55) : h.col.rgb;
-            float a = fxOn(FX_CINEMATIC) ? 0.55 : vanilla ? 0.16 + 0.06 * h.col.a : 0.50 + 0.12 * h.col.a;
+            // Classic/Indev and Faithful: the game's own water, its texture's blue over what's beneath at the texture's own
+            // opacity (54%), as the game blends it
+            vec3 wCol = fxOn(FX_CINEMATIC) ? mix(h.col.rgb, vec3(0.04, 0.14, 0.17), 0.58) : h.col.rgb;
+            float a = fxOn(FX_CINEMATIC) ? 0.55 : vanilla ? h.col.a : 0.50 + 0.12 * h.col.a;
             bool skyOver = openSky(p + vec3(0.0, 0.01, 0.0)); // underground water gets no skylight (it glowed blue in caves)
             float nd = dot(h.n, uSunDir);
             Hit ws;
             bool sunOn = nd > 0.0 && !trace(p + h.n * 1e-3, uSunDir, 600.0, M_SHADOW, ws);
-            vec3 surf = wCol * ((skyOver ? sky(vec3(0.0, 1.0, 0.0)) * 0.45 : vec3(0.0)) + (sunOn ? uSunColor * nd * cloudShade(p) * 0.6 : vec3(0.0)) + blockLight(p, h.n));
+            float sk = vanilla ? 0.3 : 0.45, su = vanilla ? 0.35 : 0.6; // (the texture's blue is nearly pure: brighter, it overflows the tone curve and turns lilac, as Beta PT notes)
+            vec3 surf = wCol * ((skyOver ? sky(vec3(0.0, 1.0, 0.0)) * sk : vec3(0.0)) + (sunOn ? uSunColor * nd * cloudShade(p) * su : vec3(0.0)) + blockLight(p, h.n));
             float f0 = fxOn(FX_CINEMATIC) ? 0.035 : 0.02;
             float F = uReflect == 0 ? 0.0 : fresnel(f0, dot(-rd, h.n)) * (vanilla ? 0.55 : 1.0); // clear water mirrors less (the game's sky is a very bright light: clouds whited it out)
             vec3 R = vec3(0.0);
@@ -676,7 +680,7 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
                 if (fxOn(FX_CINEMATIC) && sunOn) R += uSunColor * pow(max(dot(h.n, normalize(uSunDir - rd)), 0.0), 90.0) * 1.6;
             }
             L += T * (F * R + (1.0 - F) * a * surf);
-            T *= (1.0 - F) * (1.0 - a) * (vanilla ? vec3(0.80, 0.93, 0.97) : vec3(1.0)); // clear water: a light blue-green on what's seen through it
+            T *= (1.0 - F) * (1.0 - a) * (vanilla ? 0.62 : 1.0); // the game draws blocks under water darker (water shades them): sunlit sand under the blue read lilac
             mode = M_UNDERWATER; ro = p - h.n * 1e-3; rd = refract(rd, h.n, 1.0 / 1.33);
             if (dot(rd, rd) < 0.5) { rd = reflect(rd, h.n); mode = M_VIEW; ro = p + h.n * 1e-3; }
             continue;
@@ -859,6 +863,12 @@ void main() {
         if (s == 0) { alb = a; n = nn; dist = d; water = primaryWater; haze = gHaze; }
     }
     c /= float(uSamples);
+    // Classic 0.30 shades every block out of the light at one level, outdoors and underground alike: its Classic style
+    // and Faithful lift the traced shadows toward that (tuned so a cave comes out as bright as the game's, Faithful deeper)
+    if (uIndev == 0 && uLook <= 1 && !fxOn(FX_CINEMATIC) && dist > 0.0 && !water && uView == 0) {
+        vec3 lit = uSunColor * max(uSunDir.y, 0.25) + sky(vec3(0.0, 1.0, 0.0)) * 0.8;
+        c = max(c, lit * (uLook == 0 ? 0.095 : 0.07));
+    }
     if (uDof.x > 0.0) alb = vec3(1.0);
     if (uView == VIEW_ALBEDO) { c = vec3(1.0); }
     else if (uView == VIEW_NORMALS) { alb = vec3(1.0); c = n * 0.5 + 0.5; c = pow(c, vec3(2.2)); }
