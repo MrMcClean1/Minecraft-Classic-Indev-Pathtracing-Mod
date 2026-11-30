@@ -77,7 +77,8 @@ final class Test {
         if (Museum.start(words)) return; // export / museum runs (the history museum)
         on = true;
         rtx = words.toLowerCase().contains("rtx");
-        waterOnly = words.toLowerCase().contains("water");
+        caveOnly = words.toLowerCase().contains("cave");
+        waterOnly = caveOnly || words.toLowerCase().contains("water");
         mute(true);
         Hooks.log("test armed: " + g.name + (rtx ? " (with NVIDIA DLSS and Ray Reconstruction)" : ""));
     }
@@ -141,7 +142,7 @@ final class Test {
     static void beforeTrace(float a) {
         if (!running() || g.level() == null || g.player() == null) return;
         if (!placedOnTop) { placedOnTop = true; onTop(); } // the saved level may have left the player in a cave
-        if (homePos != null && (stage == 1 || stage == 2 || stage == 5 || stage == 70 || stage == 71))
+        if (homePos != null && (stage == 1 || stage == 2 || stage == 5 || stage == 70 || stage == 71 || (stage >= 20 && stage <= 24))) // (a photo is cancelled when the view moves)
             g.setPos(homePos[0], homePos[1], homePos[2]); // hold the exact spot so mobs/gravity don't shift game vs traced
         if (waterOnly && (stage == 95 || stage == 96) && homePos != null) { // looking at where your body's shadow falls
             g.setPos(homePos[0], homePos[1], homePos[2]);
@@ -151,7 +152,7 @@ final class Test {
             float yaw = (float) Math.toDegrees(Math.atan2(dx, -dz)), pitch = (float) Math.toDegrees(Math.atan2(-dy, Math.sqrt(dx * dx + dz * dz)));
             g.setView(yaw + (g.indev ? 180f : 0f), pitch);
         }
-        else if (waterOnly && stage >= 90 && waterPos != null) { g.setPos(waterPos[0], waterPos[1], waterPos[2]); g.setView(waterPos[3], 32f); }
+        else if (waterOnly && stage >= 90 && waterPos != null) { g.setPos(waterPos[0], waterPos[1], waterPos[2]); g.setView(waterPos[3], caveOnly ? 8f : 32f); }
         else if (towardSun) g.setView(137f - (g.indev ? 180f : 0f), -15f); // the god rays check: toward the sun (Indev's view turns by 180)
         else if (stage >= 50 && stage < 60) g.setView(135f, 89f); // the crack check: straight down at the block underfoot
         else if (stage == 70 || stage == 71) g.setView(135f, SKY_PITCH[skyI]); // the sky check: looking up
@@ -159,7 +160,7 @@ final class Test {
         if (stage >= 50 && stage < 60) crack(stage == 51 || stage == 53 ? 0.6f : 0f);
         switch (stage) {
             case 0: // let the game build its picture of the level
-                if (++wait > 300) { stage = waterOnly ? 90 : 70; wait = 0; skyI = 0; Hooks.enabled = false; if (waterOnly) waterSpot(); } // after the move to the surface, the game redraws its picture there
+                if (++wait > 300) { stage = waterOnly ? 90 : 70; wait = 0; skyI = 0; Hooks.enabled = false; if (waterOnly) { if (caveOnly) caveSpot(); else waterSpot(); } } // after the move to the surface, the game redraws its picture there
                 break;
             default:
                 break;
@@ -467,13 +468,14 @@ final class Test {
 
     // ---- water (the word water in the run file): the game's picture of a lake, then the traced one for each
     // quality preset (at the Faithful style) and each style preset (at Standard), with the frame time of each
-    private static boolean waterOnly;
+    private static boolean waterOnly, caveOnly; // caveOnly: the same run in a cave (cave-*.png), for light that leaks underground
     private static float[] waterPos;
     private static int waterI;
     private static double waterMs;
     private static int waterFrames;
     private static long waterLast;
     private static final String[] WATER_NAMES = {"fast", "standard", "fancy", "style-beta", "style-faithful", "style-realistic", "style-cinematic"};
+    private static final String[] CAVE_NAMES = {"fast", "standard", "fancy", "style-beta", "style-faithful", "style-realistic", "style-cinematic", "realistic-no-haze", "realistic-no-godrays", "realistic-traced-look", "realistic-no-haze-godrays-clouds"};
 
     /** Above the biggest stretch of water near the middle, looking down across it. */
     private static void waterSpot() {
@@ -506,15 +508,37 @@ final class Test {
         note(String.format("water: a lake at %d %d %d (%d water columns around it); camera at %.1f %.1f %.1f", bx, by, bz, best, waterPos[0], waterPos[1], waterPos[2]));
     }
 
+    /** In a cave: an air block with rock above it (12 blocks at least), on rock, with room around; looking along it. */
+    private static void caveSpot() {
+        byte[] b = g.blocks();
+        int nx = g.sizeX(), ny = g.sizeY(), nz = g.sizeZ();
+        int best = -1, bx = 0, by = 0, bz = 0;
+        for (int x = 12; x < nx - 12; x += 2) for (int z = 12; z < nz - 12; z += 2) for (int y = 4; y < ny - 16; y++) {
+            int i = (y * nz + z) * nx + x;
+            if (b[i] != 0 || b[i + nx * nz] != 0 || b[i - nx * nz] == 0) continue; // air, air over it, a floor
+            int rock = 0;
+            for (int k = 2; k < 16 && y + k < ny; k++) if (b[((y + k) * nz + z) * nx + x] != 0) rock++;
+            if (rock < 12) continue;
+            int room = 0;
+            for (int dx = -4; dx <= 4; dx++) for (int dz = -4; dz <= 4; dz++) if (b[(y * nz + z + dz) * nx + x + dx] == 0) room++;
+            if (room > best) { best = room; bx = x; by = y; bz = z; }
+        }
+        if (best < 0) { note("cave: no cave found"); waterPos = null; return; }
+        waterPos = new float[]{bx + 0.5f, by + 1.62f, bz + 0.5f, 135f + (g.indev ? 180f : 0f)};
+        note(String.format("cave: at %d %d %d (%d air blocks around, rock above)", bx, by, bz, best));
+    }
+
     private static void waterApply(Tracer t, int i) {
         Settings s = t.settings;
         if (i <= 2) { s.applyStyle(2); s.applyPreset(i); }
-        else { s.applyPreset(1); s.applyStyle(i - 2); }
+        else if (i <= 6) { s.applyPreset(1); s.applyStyle(i - 2); }
+        else { s.applyPreset(1); s.applyStyle(3); if (i == 7) s.rainHaze = false; else if (i == 8) s.godRays = false; else if (i == 9) s.look = 1; else { s.rainHaze = false; s.godRays = false; s.cloudShadows = 0f; } } // cave: Realistic without one effect at a time
         Hooks.enabled = true;
         t.resetHistory();
         waterMs = 0; waterFrames = 0; waterLast = 0;
     }
 
+    private static String prefix() { return caveOnly ? "cave-" : "water-"; }
     private static double shadowOn, autoMs, autoFirst;
     private static int autoN, autoFirstN;
     private static long autoLast;
@@ -566,7 +590,7 @@ final class Test {
         }
         if (stage == 90) { // the game's own picture first
             Hooks.enabled = false;
-            if (++wait > 40) { game = grab(); write("water-game.png", game); waterI = 0; waterApply(t, 0); stage = 91; wait = 0; }
+            if (++wait > 40) { game = grab(); write(prefix() + "game.png", game); note(String.format("%sgame: brightness %.0f", prefix(), stats(game)[0])); waterI = 0; waterApply(t, 0); stage = 91; wait = 0; }
             return;
         }
         long now = System.nanoTime();
@@ -574,13 +598,15 @@ final class Test {
         waterLast = now;
         if (t.history() >= 40 || ++wait > 700) {
             BufferedImage pic = grab();
-            write("water-" + WATER_NAMES[waterI] + ".png", pic);
+            write(prefix() + (caveOnly ? CAVE_NAMES : WATER_NAMES)[waterI] + ".png", pic);
             if (waterI == 4) traced = pic;
+            note(String.format("%s%s: brightness %.0f", prefix(), (caveOnly ? CAVE_NAMES : WATER_NAMES)[waterI], stats(pic)[0]));
             note(String.format("water, %s: %.1f ms a frame (%.0f fps) over %d frames, render scale %.2f, %d samples, %d bounces, reflections %s",
-                    WATER_NAMES[waterI], waterMs / Math.max(1, waterFrames), 1000.0 / Math.max(0.001, waterMs / Math.max(1, waterFrames)), waterFrames,
+                    (caveOnly ? CAVE_NAMES : WATER_NAMES)[waterI], waterMs / Math.max(1, waterFrames), 1000.0 / Math.max(0.001, waterMs / Math.max(1, waterFrames)), waterFrames,
                     t.scaleNow(), t.settings.samples, t.settings.bounces, Settings.REFLECTIONS[t.settings.reflections]));
             wait = 0;
-            if (++waterI < WATER_NAMES.length) waterApply(t, waterI);
+            if (++waterI < (caveOnly ? CAVE_NAMES.length : WATER_NAMES.length)) waterApply(t, waterI);
+            else if (caveOnly) { t.settings.applyPreset(1); t.settings.applyStyle(2); finish(null); }
             else { t.settings.applyPreset(1); t.settings.applyStyle(2); stage = 95; wait = 0; t.resetHistory(); }
         }
     }

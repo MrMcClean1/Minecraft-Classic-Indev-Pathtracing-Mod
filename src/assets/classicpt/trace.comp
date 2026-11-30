@@ -333,6 +333,19 @@ bool marchFarTerrain(vec3 ro, vec3 rd, float maxT, float tWater, float baseY, bo
 // Around the map (Classic's and Indev's edge): optional distant horizon hills, plus the water/lava plane and ground under it.
 bool outside(vec3 ro, vec3 rd, float maxT, int mode, inout Hit h) {
     bool hasWater = uWaterY > uGroundY;
+    // a ray from inside the level that leaves it through its bottom, or through a side below the ground around the map,
+    // goes into rock, not the sky (light from caves near the edge or the bottom leaked in as skylight)
+    if (all(greaterThanEqual(ro, vec3(0.0))) && all(lessThanEqual(ro, vec3(uSize)))) {
+        vec3 inv = 1.0 / mix(rd, vec3(1e-8), lessThan(abs(rd), vec3(1e-8)));
+        vec3 tf = max((vec3(0.0) - ro) * inv, (vec3(uSize) - ro) * inv);
+        float tx = min(min(tf.x, tf.y), tf.z);
+        vec3 e = ro + rd * tx;
+        if (tx > 0.0 && tx <= maxT && (e.y < 0.05 || (e.y < uGroundY - 0.05 && rd.y <= 0.35))) {
+            h.t = tx; h.id = 1u; h.n = -normalize(rd);
+            h.col = tileTex(info[1u * 8u + 2u], fract(e.xz + e.y));
+            return true;
+        }
+    }
     float tWater = -1.0;
     if (hasWater && (mode == M_VIEW || mode == M_BOUNCE) && abs(rd.y) >= 1e-5) {
         float tw = (uWaterY - ro.y) / rd.y;
@@ -577,7 +590,7 @@ vec3 blockLight(vec3 p, vec3 n) {
         float c = dot(n, d);
         Hit s;
         if (c > 0.0 && dist < 24.0 && !trace(p + n * 1e-3, d, dist - 0.55, M_SHADOW, s))
-            L += emission(uint(l.w)) * c * float(uLightCount) * 0.35 / (1.0 + dist * dist);
+            L += emission(uint(l.w)) * c * float(min(uLightCount, 6)) * 0.35 / (1.0 + dist * dist) * (1.0 - smoothstep(8.0, 15.0, dist)); // fades by 15 blocks as the game's light; a lava lake isn't 30 lamps
     }
     if (uHeld.w > 0.0) { // the torch in your hand
         vec3 d = uHeld.xyz - p;
@@ -601,6 +614,9 @@ bool blockReflect(uint id, out float f0, out float rough, out bool metal) {
     return false;
 }
 
+// Open sky straight above p (no rock, roof or tree over it): skylight and haze are only there.
+bool openSky(vec3 p) { Hit s; return !trace(p, normalize(vec3(0.0021, 1.0, 0.0013)), 600.0, M_SHADOW, s); } // (exactly straight up the block walk never moves on: a hair off it)
+
 // One path. Returns the light; albedo/normal/dist describe what the camera sees first, for the denoiser.
 vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist) {
     vec3 L = vec3(0.0), T = vec3(1.0);
@@ -610,6 +626,7 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
     int mode = isWater(blockAt(ivec3(floor(ro)))) ? M_UNDERWATER : M_VIEW;
     int bounces = 0;
     float travelled = 0.0, primaryHitY = 64.0;
+    vec3 primaryP = ro;
     bool hitOutside = false;
     vec3 primDir = rd;
     for (int step = 0; step < 8 && bounces <= uBounces; step++) {
@@ -622,7 +639,7 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
         vec3 p = ro + rd * h.t;
         if (bounces == 0) {
             travelled += h.t;
-            primaryHitY = p.y;
+            primaryHitY = p.y; primaryP = p;
             if (p.x < 0.0 || p.z < 0.0 || p.x > float(uSize.x) || p.z > float(uSize.z)) hitOutside = true;
         }
         if (mode == M_UNDERWATER) T *= exp(-h.t * (fxOn(FX_CINEMATIC) ? vec3(0.32, 0.11, 0.075) : vec3(0.30, 0.09, 0.06)));
@@ -631,14 +648,17 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
             if (primary) { normal = h.n; dist = travelled; primary = false; primaryWater = true; } // water: no texture to take out
             // as Beta PT's water: its own colour on the surface, lit by the sky and the sun, laid over what's beneath,
             // and the reflection blended in by the angle (both every sample, not picked at random: no grain)
-            vec3 wCol = fxOn(FX_CINEMATIC) ? mix(h.col.rgb, vec3(0.04, 0.14, 0.17), 0.58) : h.col.rgb;
-            float a = fxOn(FX_CINEMATIC) ? 0.55 : 0.50 + 0.12 * h.col.a;
+            bool vanilla = uLook <= 1 && !fxOn(FX_CINEMATIC); // Beta and Faithful: clear water, lightly tinted (as Tekkit's); Realistic, Cinematic deeper
+            // (the clear water leans cyan, as Tekkit's: the game's deep blue over sand and grass came out lilac)
+            vec3 wCol = fxOn(FX_CINEMATIC) ? mix(h.col.rgb, vec3(0.04, 0.14, 0.17), 0.58) : vanilla ? mix(h.col.rgb, vec3(0.16, 0.42, 0.52), 0.55) : h.col.rgb;
+            float a = fxOn(FX_CINEMATIC) ? 0.55 : vanilla ? 0.16 + 0.06 * h.col.a : 0.50 + 0.12 * h.col.a;
+            bool skyOver = openSky(p + vec3(0.0, 0.01, 0.0)); // underground water gets no skylight (it glowed blue in caves)
             float nd = dot(h.n, uSunDir);
             Hit ws;
             bool sunOn = nd > 0.0 && !trace(p + h.n * 1e-3, uSunDir, 600.0, M_SHADOW, ws);
-            vec3 surf = wCol * (sky(vec3(0.0, 1.0, 0.0)) * 0.45 + (sunOn ? uSunColor * nd * cloudShade(p) * 0.6 : vec3(0.0)));
+            vec3 surf = wCol * ((skyOver ? sky(vec3(0.0, 1.0, 0.0)) * 0.45 : vec3(0.0)) + (sunOn ? uSunColor * nd * cloudShade(p) * 0.6 : vec3(0.0)) + blockLight(p, h.n));
             float f0 = fxOn(FX_CINEMATIC) ? 0.035 : 0.02;
-            float F = uReflect == 0 ? 0.0 : fresnel(f0, dot(-rd, h.n));
+            float F = uReflect == 0 ? 0.0 : fresnel(f0, dot(-rd, h.n)) * (vanilla ? 0.55 : 1.0); // clear water mirrors less (the game's sky is a very bright light: clouds whited it out)
             vec3 R = vec3(0.0);
             if (F > 0.002) {
                 vec3 rr = reflect(rd, h.n);
@@ -646,12 +666,17 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
                 if (!trace(p + h.n * 1e-3, rr, 600.0, M_BOUNCE, rh)) R = skyView(p, rr);
                 else {
                     float rn = max(dot(rh.n, uSunDir), 0.0);
-                    R = rh.col.rgb * (uSunColor * rn * 0.85 + sky(vec3(0.0, 1.0, 0.0)) * 0.6) + emission(rh.id) * rh.col.rgb;
+                    vec3 rp = p + rr * rh.t + rh.n * 0.02;
+                    Hit rs;
+                    bool rSun = rn > 0.0 && !trace(rp, uSunDir, 600.0, M_SHADOW, rs);
+                    // what the water mirrors, lit as it is: the sun where it reaches, skylight only under open sky (a cave's
+                    // ceiling mirrored in its pool was lit as if outdoors)
+                    R = rh.col.rgb * ((rSun ? uSunColor * rn * 0.85 : vec3(0.0)) + (openSky(rp) ? sky(vec3(0.0, 1.0, 0.0)) * 0.6 : vec3(0.0)) + blockLight(rp, rh.n)) + emission(rh.id) * rh.col.rgb;
                 }
                 if (fxOn(FX_CINEMATIC) && sunOn) R += uSunColor * pow(max(dot(h.n, normalize(uSunDir - rd)), 0.0), 90.0) * 1.6;
             }
             L += T * (F * R + (1.0 - F) * a * surf);
-            T *= (1.0 - F) * (1.0 - a);
+            T *= (1.0 - F) * (1.0 - a) * (vanilla ? vec3(0.80, 0.93, 0.97) : vec3(1.0)); // clear water: a light blue-green on what's seen through it
             mode = M_UNDERWATER; ro = p - h.n * 1e-3; rd = refract(rd, h.n, 1.0 / 1.33);
             if (dot(rd, rd) < 0.5) { rd = reflect(rd, h.n); mode = M_VIEW; ro = p + h.n * 1e-3; }
             continue;
@@ -713,7 +738,7 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
             // throughput from here on leaves it out: what is in T so far (underwater tint) goes into the albedo
             albedo = T * alb; normal = h.n; dist = travelled;
             T = vec3(1.0);
-            vec3 e = emission(h.id) * glow * cinEmit;
+            vec3 e = shapeOf(h.id) == LAVA ? vec3(1.9) : emission(h.id) * glow * cinEmit; // lava: its own texture colour (5x orange clipped to pink)
             if (e.x > 0.0) { L += e; if (shapeOf(h.id) == LAVA) break; }
         } else {
             vec3 e = emission(h.id) * glow;
@@ -758,6 +783,10 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
         bounces++;
     }
     float farFog = smoothstep(140.0, 680.0, dist) * 0.65 + smoothstep(620.0, 760.0, dist) * 0.35;
+    // haze and mist are the sky's: none under rock or a roof (its colour is the game's near-white fog run back through
+    // the tone curve, a very large light: even a hundredth of it greyed a dark cave)
+    float under = 1.0;
+    if (dist > 0.0 && !hitOutside && (fxOn(FX_HAZE) || fxOn(FX_CINEMATIC)) && !openSky(primaryP + normal * 0.02 + vec3(0.0, 0.01, 0.0))) under = 0.0;
     if (dist > 0.0 && fxOn(FX_CINEMATIC)) {
         // Height-based valley mist & aerial perspective veiling distant terrain and map edges
         float valley = exp(-max(primaryHitY - (uWaterY > -100.0 ? uWaterY : 32.0), 0.0) / 34.0);
@@ -766,7 +795,7 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
         if (hitOutside) mist = max(mist, fxOn(FX_FAR) ? farFog : gameFog(dist));
         vec3 mistCol = cinematicSkyBase(normalize(vec3(primDir.x, max(primDir.y, 0.03), primDir.z)));
         mistCol += vec3(1.0, 0.94, 0.82) * pow(max(dot(primDir, uSunDir), 0.0), 6.0) * 0.22;
-        gHaze = vec4(mistCol / max(uExposure, 0.25), clamp(mist, 0.0, 1.0));
+        gHaze = vec4(mistCol / max(uExposure, 0.25) * under, clamp(mist * under, 0.0, 1.0));
     } else if (dist > 0.0 && uFogEnd > 0.0) { // Classic's linear fog, on the whole picture (compose multiplies the albedo back)
         float f = clamp((dist - uFogEnd * 0.25) / (uFogEnd * 0.75), 0.0, 1.0);
         gHaze = vec4(uFogColor, f);
@@ -777,7 +806,8 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
             float hz = (1.0 - exp(-dist * (0.0022 + 0.0030 * valley))) * 0.50;
             f = max(f, hz);
         }
-        if (f > 0.0) gHaze = vec4(displayToLight(uGameFog), clamp(f, 0.0, 1.0));
+        if (fxOn(FX_HAZE) && !hitOutside) f *= under;
+        if (f > 0.0) gHaze = vec4(displayToLight(uGameFog) * (hitOutside ? 1.0 : under), clamp(f, 0.0, 1.0));
     }
     return min(L, vec3(48.0));
 }
