@@ -77,6 +77,7 @@ final class Test {
         if (Museum.start(words)) return; // export / museum runs (the history museum)
         on = true;
         rtx = words.toLowerCase().contains("rtx");
+        waterOnly = words.toLowerCase().contains("water");
         mute(true);
         Hooks.log("test armed: " + g.name + (rtx ? " (with NVIDIA DLSS and Ray Reconstruction)" : ""));
     }
@@ -142,14 +143,23 @@ final class Test {
         if (!placedOnTop) { placedOnTop = true; onTop(); } // the saved level may have left the player in a cave
         if (homePos != null && (stage == 1 || stage == 2 || stage == 5 || stage == 70 || stage == 71))
             g.setPos(homePos[0], homePos[1], homePos[2]); // hold the exact spot so mobs/gravity don't shift game vs traced
-        if (towardSun) g.setView(137f - (g.indev ? 180f : 0f), -15f); // the god rays check: toward the sun (Indev's view turns by 180)
+        if (waterOnly && (stage == 95 || stage == 96) && homePos != null) { // looking at where your body's shadow falls
+            g.setPos(homePos[0], homePos[1], homePos[2]);
+            float[] sd = Hooks.tracer.lastSun;
+            float feet = homePos[1] - 1.62f, k = 0.9f / Math.max(0.15f, sd[1]);
+            float dx = -sd[0] * k, dz = -sd[2] * k, dy = feet - homePos[1];
+            float yaw = (float) Math.toDegrees(Math.atan2(dx, -dz)), pitch = (float) Math.toDegrees(Math.atan2(-dy, Math.sqrt(dx * dx + dz * dz)));
+            g.setView(yaw + (g.indev ? 180f : 0f), pitch);
+        }
+        else if (waterOnly && stage >= 90 && waterPos != null) { g.setPos(waterPos[0], waterPos[1], waterPos[2]); g.setView(waterPos[3], 32f); }
+        else if (towardSun) g.setView(137f - (g.indev ? 180f : 0f), -15f); // the god rays check: toward the sun (Indev's view turns by 180)
         else if (stage >= 50 && stage < 60) g.setView(135f, 89f); // the crack check: straight down at the block underfoot
         else if (stage == 70 || stage == 71) g.setView(135f, SKY_PITCH[skyI]); // the sky check: looking up
         else g.setView(135f, 18f); // look over the level, a little down
         if (stage >= 50 && stage < 60) crack(stage == 51 || stage == 53 ? 0.6f : 0f);
         switch (stage) {
             case 0: // let the game build its picture of the level
-                if (++wait > 300) { stage = 70; wait = 0; skyI = 0; Hooks.enabled = false; } // after the move to the surface, the game redraws its picture there
+                if (++wait > 300) { stage = waterOnly ? 90 : 70; wait = 0; skyI = 0; Hooks.enabled = false; if (waterOnly) waterSpot(); } // after the move to the surface, the game redraws its picture there
                 break;
             default:
                 break;
@@ -159,6 +169,7 @@ final class Test {
     static void afterTrace(float a) {
         if (!running() || g.level() == null || g.player() == null) return;
         Tracer t = Hooks.tracer;
+        if (waterOnly && stage >= 90) { waterStep(t); return; }
         switch (stage) {
             case 1: // grab the game's full picture (sky, clouds, water, hand) from beforeHud, matching traced
                 if (++wait > 30) { game = grab(); stage = 2; wait = 0; Hooks.enabled = true; t.resetHistory(); }
@@ -454,6 +465,126 @@ final class Test {
 
     private static boolean placedOnTop;
 
+    // ---- water (the word water in the run file): the game's picture of a lake, then the traced one for each
+    // quality preset (at the Faithful style) and each style preset (at Standard), with the frame time of each
+    private static boolean waterOnly;
+    private static float[] waterPos;
+    private static int waterI;
+    private static double waterMs;
+    private static int waterFrames;
+    private static long waterLast;
+    private static final String[] WATER_NAMES = {"fast", "standard", "fancy", "style-beta", "style-faithful", "style-realistic", "style-cinematic"};
+
+    /** Above the biggest stretch of water near the middle, looking down across it. */
+    private static void waterSpot() {
+        byte[] b = g.blocks();
+        int nx = g.sizeX(), ny = g.sizeY(), nz = g.sizeZ();
+        int best = -1, bx = 0, by = 0, bz = 0;
+        for (int x = 8; x < nx - 8; x += 3) for (int z = 8; z < nz - 8; z += 3) {
+            int top = -1;
+            for (int y = ny - 1; y >= 0; y--) { int id = b[(y * nz + z) * nx + x] & 255; if (id != 0) { if (id == 8 || id == 9) top = y; break; } }
+            if (top < 0) continue;
+            int n = 0;
+            for (int dx = -6; dx <= 6; dx += 2) for (int dz = -6; dz <= 6; dz += 2) {
+                int id = b[(top * nz + (z + dz)) * nx + (x + dx)] & 255, up = top + 1 < ny ? b[((top + 1) * nz + (z + dz)) * nx + (x + dx)] & 255 : 0;
+                if ((id == 8 || id == 9) && up == 0) n++;
+            }
+            n -= (Math.abs(x - nx / 2) + Math.abs(z - nz / 2)) / 16; // nearer the middle
+            if (n > best) { best = n; bx = x; by = top; bz = z; }
+        }
+        if (best < 0) { // the sea around the map: from its corner, looking out
+            int top = 0;
+            for (int y = ny - 1; y >= 0; y--) if ((b[(y * nz + 2) * nx + 2] & 255) != 0) { top = y; break; }
+            waterPos = new float[]{2.5f, top + 5f, 2.5f, 315f + (g.indev ? 180f : 0f)};
+            note("water: no lake on the surface; looking out over the sea around the map from " + waterPos[0] + " " + waterPos[1] + " " + waterPos[2]);
+            return;
+        }
+        // 6 blocks back from it and 5 up, facing it
+        float yaw = 135f + (g.indev ? 180f : 0f);
+        double r = Math.toRadians(135f);
+        waterPos = new float[]{(float) (bx + 0.5 - Math.sin(r) * 6), by + 6.6f, (float) (bz + 0.5 + Math.cos(r) * 6), yaw};
+        note(String.format("water: a lake at %d %d %d (%d water columns around it); camera at %.1f %.1f %.1f", bx, by, bz, best, waterPos[0], waterPos[1], waterPos[2]));
+    }
+
+    private static void waterApply(Tracer t, int i) {
+        Settings s = t.settings;
+        if (i <= 2) { s.applyStyle(2); s.applyPreset(i); }
+        else { s.applyPreset(1); s.applyStyle(i - 2); }
+        Hooks.enabled = true;
+        t.resetHistory();
+        waterMs = 0; waterFrames = 0; waterLast = 0;
+    }
+
+    private static double shadowOn, autoMs, autoFirst;
+    private static int autoN, autoFirstN;
+    private static long autoLast;
+
+    /** The mean brightness of the middle tenth of a picture. */
+    private static double centreBrightness(BufferedImage p) {
+        int w = p.getWidth(), h = p.getHeight(), n = 0;
+        double s = 0;
+        for (int y = h * 9 / 20; y < h * 11 / 20; y++) for (int x = w * 9 / 20; x < w * 11 / 20; x++) {
+            int c = p.getRGB(x, y);
+            s += ((c >> 16) & 255) * 0.2126 + ((c >> 8) & 255) * 0.7152 + (c & 255) * 0.0722; n++;
+        }
+        return s / Math.max(1, n);
+    }
+
+    private static void waterStep(Tracer t) {
+        if (stage == 97) { // Auto: the first second's frames, then the last two seconds' after it has had time to act
+            long now = System.nanoTime();
+            if (autoLast != 0) { double ms = (now - autoLast) / 1e6; if (wait < 60) { autoFirst += ms; autoFirstN++; } else if (wait > 420) { autoMs += ms; autoN++; } }
+            autoLast = now;
+            if (++wait > 540) {
+                double first = autoFirst / Math.max(1, autoFirstN), last = autoMs / Math.max(1, autoN);
+                note(String.format("Auto render scale under 8 samples and 4 bounces: %.1f ms a frame at first, %.1f ms after, scale now %.2f", first, last, t.scaleNow()));
+                check(first < 17.5 || (t.scaleNow() < 1f && last < first * 0.8), "Auto render scale lowers the scale when frames are slow (" + Math.round(first) + " ms to " + Math.round(last) + " ms, " + Math.round(t.scaleNow() * 100) + "%)");
+                t.settings.applyPreset(1); t.settings.applyStyle(2);
+                finish(null);
+            }
+            return;
+        }
+        if (stage == 95 || stage == 96) { // your own shadow: straight down at your feet, with mob shadows on, then off
+            if (t.history() >= 40 || ++wait > 700) {
+                BufferedImage pic = grab();
+                double m = centreBrightness(pic);
+                write(stage == 95 ? "shadow-on.png" : "shadow-off.png", pic);
+                if (stage == 95) { shadowOn = m; Tracer.mobShadowsOff = true; t.resetHistory(); stage = 96; wait = 0; return; }
+                Tracer.mobShadowsOff = false;
+                note(String.format("shadows: %d mobs' boxes in the trace; the ground at your feet %.0f with them, %.0f without", t.mobCount, shadowOn, m));
+                float[] bx = new float[16 * 8];
+                float[] cv = g.view(0);
+                int nb = g.entityBoxes(bx, 16, cv[0], cv[1], cv[2]);
+                note(String.format("camera %.2f %.2f %.2f; sun %.2f %.2f %.2f", cv[0], cv[1], cv[2], t.lastSun[0], t.lastSun[1], t.lastSun[2]));
+                for (int i = 0; i < Math.min(nb, 4); i++) note(String.format("  box %d: %.2f %.2f %.2f to %.2f %.2f %.2f", i, bx[i * 8], bx[i * 8 + 1], bx[i * 8 + 2], bx[i * 8 + 4], bx[i * 8 + 5], bx[i * 8 + 6]));
+                check(t.mobCount > 0 && shadowOn < m * 0.85, "you (and mobs and bots) cast a shadow: the ground under you is darker with it (" + Math.round(shadowOn) + " against " + Math.round(m) + ")");
+                // Auto render scale under a heavy load: 8 samples, 4 bounces at full size
+                t.settings.applyPreset(2); t.settings.samples = 8; t.settings.bounces = 4; t.settings.autoScale = true;
+                autoMs = 0; autoN = 0; autoLast = 0; stage = 97; wait = 0;
+            }
+            return;
+        }
+        if (stage == 90) { // the game's own picture first
+            Hooks.enabled = false;
+            if (++wait > 40) { game = grab(); write("water-game.png", game); waterI = 0; waterApply(t, 0); stage = 91; wait = 0; }
+            return;
+        }
+        long now = System.nanoTime();
+        if (waterLast != 0 && wait > 20) { waterMs += (now - waterLast) / 1e6; waterFrames++; }
+        waterLast = now;
+        if (t.history() >= 40 || ++wait > 700) {
+            BufferedImage pic = grab();
+            write("water-" + WATER_NAMES[waterI] + ".png", pic);
+            if (waterI == 4) traced = pic;
+            note(String.format("water, %s: %.1f ms a frame (%.0f fps) over %d frames, render scale %.2f, %d samples, %d bounces, reflections %s",
+                    WATER_NAMES[waterI], waterMs / Math.max(1, waterFrames), 1000.0 / Math.max(0.001, waterMs / Math.max(1, waterFrames)), waterFrames,
+                    t.scaleNow(), t.settings.samples, t.settings.bounces, Settings.REFLECTIONS[t.settings.reflections]));
+            wait = 0;
+            if (++waterI < WATER_NAMES.length) waterApply(t, waterI);
+            else { t.settings.applyPreset(1); t.settings.applyStyle(2); stage = 95; wait = 0; t.resetHistory(); }
+        }
+    }
+
     /** The player on the highest solid non-liquid block near the middle of the level, eye 1.62 above it. */
     private static void onTop() {
         byte[] b = g.blocks();
@@ -683,7 +814,8 @@ final class Test {
             int i = (placed[1] * g.sizeZ() + placed[2]) * g.sizeX() + placed[0];
             check(t.copy != null && (t.copy[i] & 255) == placedId, "a block placed at " + placed[0] + " " + placed[1] + " " + placed[2] + " reached the GPU (" + t.layersUploaded + " layers re-sent)");
         }
-        if (game != null && traced != null) {
+        if (waterOnly) note("water run: the water pictures, the shadows and Auto render scale only (the full test runs without the word water)");
+        else if (game != null && traced != null) {
             double[] sg = stats(game), st = stats(traced);
             note(String.format("brightness: game %.0f (spread %.0f), traced %.0f (spread %.0f)", sg[0], sg[1], st[0], st[1]));
             check(st[1] > 8, "the traced picture has detail (spread " + Math.round(st[1]) + ")");

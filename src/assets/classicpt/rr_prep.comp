@@ -13,6 +13,7 @@ layout(rgba16f, binding = 3) uniform writeonly image2D outHdr;
 layout(rgba16f, binding = 4) uniform writeonly image2D outDiffuse;
 layout(rgba16f, binding = 5) uniform writeonly image2D outNormalRough;
 layout(rgba16f, binding = 6) uniform writeonly image2D outSpecular;
+layout(rgba16f, binding = 7) uniform readonly image2D uHaze;          // haze and fog: colour, amount (as compose.comp puts it on)
 
 uniform ivec2 uRes;
 uniform vec3  uFwd, uRight, uUp;
@@ -44,10 +45,12 @@ void main() {
     bool water = a.a < 0.5;
     vec3 c = max(imageLoad(uLight, px).rgb, vec3(0.0));
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    if (uLook == 0) c = c * 0.8 + 0.35 * dot(c, vec3(0.333)) + 0.08;
+    if (uLook == 0 && water) { float l0 = dot(c, vec3(0.2126, 0.7152, 0.0722)); c *= dot(c * 0.8 + 0.35 * dot(c, vec3(0.333)) + 0.08, vec3(0.2126, 0.7152, 0.0722)) / max(l0, 1e-4); }
+    else if (uLook == 0) c = c * 0.8 + 0.35 * dot(c, vec3(0.333)) + 0.08;
     else if (uLook == 2 && l > 1e-5) c *= pow(l, 1.15) / l;
     else if (uLook == 3 && l > 1e-5) c *= pow(l, 1.06) / l;
-    imageStore(outHdr, px, vec4(c * alb, 1.0));
+    vec4 hz = imageLoad(uHaze, px);
+    imageStore(outHdr, px, vec4(mix(c * alb, hz.rgb, clamp(hz.a, 0.0, 1.0)), 1.0));
     imageStore(outDiffuse, px, vec4(alb, 1.0));
     vec4 g = imageLoad(uGeom, px);
     bool surface = g.w >= 0.0;

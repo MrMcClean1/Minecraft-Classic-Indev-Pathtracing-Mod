@@ -10,16 +10,19 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(rgba16f, binding = 0) uniform writeonly image2D outLight;   // light without the texture colour (noisy)
 layout(rgba8, binding = 1) uniform writeonly image2D outAlbedo;    // the texture colour it was divided by
 layout(rgba16f, binding = 2) uniform writeonly image2D outGeom;    // normal, distance (-1 for sky)
+layout(rgba16f, binding = 3) uniform writeonly image2D outHaze;    // haze and fog over this pixel: colour (light), amount; compose mixes it in after the denoiser
 layout(binding = 0) uniform usampler3D uWorld;    // block id, texel (x, z, y)
 layout(binding = 1) uniform sampler2D uAtlas;     // the game's terrain.png
 layout(binding = 2) uniform sampler2D uClouds;    // the game's clouds.png
 layout(std430, binding = 2) readonly buffer Info { uint info[]; };    // 8 per id: shape, 6 face tiles, spare
 layout(std430, binding = 3) readonly buffer Lights { vec4 lights[]; }; // block centre, w = id
+layout(std430, binding = 4) readonly buffer Mobs { vec4 mobs[]; };     // mobs' boxes (you and the bots too): min, max (2 each)
 
 uniform ivec3 uSize;              // x, y (height), z
 uniform vec3 uCam, uFwd, uRight, uUp;
 uniform float uTan, uAspect;
 uniform ivec2 uRes;
+uniform int uMobCount;           // mobs in Mobs (their shadows; the game draws the mobs themselves)
 uniform int uFrame, uLightCount, uSamples, uBounces, uView, uEffects, uReflect;
 uniform vec3 uSunDir, uSunColor, uSkyTop, uSkyHorizon, uFogColor;
 uniform float uWaterY, uGroundY;  // around the map: the water's surface and the ground under it
@@ -37,6 +40,7 @@ uniform vec2 uGameFogRange;       // fog start, end (blocks)
 uniform float uSkyPlaneY, uExposure, uBrightness;
 uniform int uLook;                // compose.comp's Look: 0 Beta, 1 Traced, 2 Realistic
 bool primaryWater;                // the camera ray's first surface was water (Ray Reconstruction's guides)
+vec4 gHaze;                       // this path's haze or fog: colour, amount (kept out of the light: the denoiser blurred it across textures)
 
 const uint AIR = 0u, CUBE = 1u, CUTOUT = 2u, CROSS = 3u, WATER = 4u, LAVA = 5u, SLAB = 6u, TORCH = 7u, LOW = 8u;
 const uint EXIT = 65535u;         // leaving water (underwater rays)
@@ -365,7 +369,23 @@ bool outside(vec3 ro, vec3 rd, float maxT, int mode, inout Hit h) {
     return false;
 }
 
+// A shadow ray blocked by a mob's box (mobs, bots and you cast shadows; the game draws the mobs over the picture).
+bool mobShadow(vec3 ro, vec3 rd, float maxT) {
+    vec3 inv = 1.0 / mix(rd, vec3(1e-8), lessThan(abs(rd), vec3(1e-8)));
+    for (int i = 0; i < uMobCount; i++) {
+        vec3 lo = mobs[i * 2].xyz, hi = mobs[i * 2 + 1].xyz;
+        vec3 mid = (lo + hi) * 0.5 - ro;
+        if (dot(mid, mid) > 196.0) continue; // more than 14 blocks off: a mob's shadow doesn't reach that far (and this keeps it quick)
+        vec3 t0 = (lo - ro) * inv, t1 = (hi - ro) * inv;
+        vec3 tn = min(t0, t1), tf = max(t0, t1);
+        float a = max(max(tn.x, tn.y), tn.z), b = min(min(tf.x, tf.y), tf.z);
+        if (a <= b && b > 1e-3 && a < maxT) return true;
+    }
+    return false;
+}
+
 bool trace(vec3 ro, vec3 rd, float maxT, int mode, out Hit h) {
+    if (mode == M_SHADOW && uMobCount > 0 && mobShadow(ro, rd, maxT)) { h.t = 0.0; h.id = 0u; return true; }
     h.t = 1e30; h.id = 0u;
     vec3 inv = 1.0 / rd;
     vec3 t0 = (vec3(0.0) - ro) * inv, t1 = (vec3(uSize) - ro) * inv;
@@ -585,6 +605,7 @@ bool blockReflect(uint id, out float f0, out float rough, out bool metal) {
 vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist) {
     vec3 L = vec3(0.0), T = vec3(1.0);
     albedo = vec3(1.0); normal = vec3(0.0); dist = -1.0;
+    gHaze = vec4(0.0);
     bool primary = true;   // still looking for the first surface (the one the texture colour is taken out of)
     int mode = isWater(blockAt(ivec3(floor(ro)))) ? M_UNDERWATER : M_VIEW;
     int bounces = 0;
@@ -608,20 +629,31 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
         if (h.id == EXIT) { mode = M_VIEW; ro = p + rd * 1e-3; continue; }
         if (mode == M_VIEW && isWater(h.id)) {
             if (primary) { normal = h.n; dist = travelled; primary = false; primaryWater = true; } // water: no texture to take out
+            // as Beta PT's water: its own colour on the surface, lit by the sky and the sun, laid over what's beneath,
+            // and the reflection blended in by the angle (both every sample, not picked at random: no grain)
+            vec3 wCol = fxOn(FX_CINEMATIC) ? mix(h.col.rgb, vec3(0.04, 0.14, 0.17), 0.58) : h.col.rgb;
+            float a = fxOn(FX_CINEMATIC) ? 0.55 : 0.50 + 0.12 * h.col.a;
+            float nd = dot(h.n, uSunDir);
+            Hit ws;
+            bool sunOn = nd > 0.0 && !trace(p + h.n * 1e-3, uSunDir, 600.0, M_SHADOW, ws);
+            vec3 surf = wCol * (sky(vec3(0.0, 1.0, 0.0)) * 0.45 + (sunOn ? uSunColor * nd * cloudShade(p) * 0.6 : vec3(0.0)));
             float f0 = fxOn(FX_CINEMATIC) ? 0.035 : 0.02;
             float F = uReflect == 0 ? 0.0 : fresnel(f0, dot(-rd, h.n));
-            if (rnd() < F) {
-                if (fxOn(FX_CINEMATIC)) {
-                    vec3 hv = normalize(uSunDir - rd);
-                    L += T * uSunColor * pow(max(dot(h.n, hv), 0.0), 90.0) * 1.6;
+            vec3 R = vec3(0.0);
+            if (F > 0.002) {
+                vec3 rr = reflect(rd, h.n);
+                Hit rh;
+                if (!trace(p + h.n * 1e-3, rr, 600.0, M_BOUNCE, rh)) R = skyView(p, rr);
+                else {
+                    float rn = max(dot(rh.n, uSunDir), 0.0);
+                    R = rh.col.rgb * (uSunColor * rn * 0.85 + sky(vec3(0.0, 1.0, 0.0)) * 0.6) + emission(rh.id) * rh.col.rgb;
                 }
-                rd = reflect(rd, h.n); ro = p + h.n * 1e-3;
-            } else {
-                mode = M_UNDERWATER; ro = p - h.n * 1e-3; rd = refract(rd, h.n, 1.0 / 1.33);
-                if (dot(rd, rd) < 0.5) rd = reflect(rd, h.n);
-                vec3 wTint = fxOn(FX_CINEMATIC) ? vec3(0.30, 0.58, 0.65) : min(h.col.rgb * 1.8, vec3(1.0));
-                T *= mix(vec3(1.0), wTint, fxOn(FX_CINEMATIC) ? 0.42 : 0.35);
+                if (fxOn(FX_CINEMATIC) && sunOn) R += uSunColor * pow(max(dot(h.n, normalize(uSunDir - rd)), 0.0), 90.0) * 1.6;
             }
+            L += T * (F * R + (1.0 - F) * a * surf);
+            T *= (1.0 - F) * (1.0 - a);
+            mode = M_UNDERWATER; ro = p - h.n * 1e-3; rd = refract(rd, h.n, 1.0 / 1.33);
+            if (dot(rd, rd) < 0.5) { rd = reflect(rd, h.n); mode = M_VIEW; ro = p + h.n * 1e-3; }
             continue;
         }
         vec3 alb = h.col.rgb;
@@ -734,10 +766,10 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
         if (hitOutside) mist = max(mist, fxOn(FX_FAR) ? farFog : gameFog(dist));
         vec3 mistCol = cinematicSkyBase(normalize(vec3(primDir.x, max(primDir.y, 0.03), primDir.z)));
         mistCol += vec3(1.0, 0.94, 0.82) * pow(max(dot(primDir, uSunDir), 0.0), 6.0) * 0.22;
-        L = mix(L, (mistCol / max(uExposure, 0.25)) / max(albedo, vec3(0.02)), clamp(mist, 0.0, 1.0));
+        gHaze = vec4(mistCol / max(uExposure, 0.25), clamp(mist, 0.0, 1.0));
     } else if (dist > 0.0 && uFogEnd > 0.0) { // Classic's linear fog, on the whole picture (compose multiplies the albedo back)
         float f = clamp((dist - uFogEnd * 0.25) / (uFogEnd * 0.75), 0.0, 1.0);
-        L = mix(L, uFogColor / max(albedo, vec3(0.02)), f);
+        gHaze = vec4(uFogColor, f);
     } else if (dist > 0.0 && (hitOutside || fxOn(FX_HAZE))) { // atmospheric haze (fx.rainHaze) + distant horizon fog fade
         float f = hitOutside ? (fxOn(FX_FAR) ? farFog : gameFog(dist)) : 0.0;
         if (fxOn(FX_HAZE)) {
@@ -745,7 +777,7 @@ vec3 radiance(vec3 ro, vec3 rd, out vec3 albedo, out vec3 normal, out float dist
             float hz = (1.0 - exp(-dist * (0.0022 + 0.0030 * valley))) * 0.50;
             f = max(f, hz);
         }
-        if (f > 0.0) L = mix(L, displayToLight(uGameFog) / max(albedo, vec3(0.02)), clamp(f, 0.0, 1.0));
+        if (f > 0.0) gHaze = vec4(displayToLight(uGameFog), clamp(f, 0.0, 1.0));
     }
     return min(L, vec3(48.0));
 }
@@ -757,6 +789,7 @@ void main() {
     vec3 c = vec3(0.0), alb = vec3(1.0), n = vec3(0.0);
     float dist = -1.0;
     bool water = false;
+    vec4 haze = vec4(0.0);
     for (int s = 0; s < uSamples; s++) {
         // the first sample through the pixel centre keeps the surface data steady for the denoiser
         vec2 j = s == 0 || uPointSample != 0 ? vec2(0.5) + uJitter : vec2(rnd(), rnd());
@@ -793,7 +826,7 @@ void main() {
         // with depth of field the surface seen changes from sample to sample: the colour goes into the light (and is
         // averaged with it), the albedo stays white
         c += uDof.x > 0.0 ? r * a + godL : r + godL / max(a, vec3(0.02)); // god rays aren't lit surfaces: the albedo is taken back out
-        if (s == 0) { alb = a; n = nn; dist = d; water = primaryWater; }
+        if (s == 0) { alb = a; n = nn; dist = d; water = primaryWater; haze = gHaze; }
     }
     c /= float(uSamples);
     if (uDof.x > 0.0) alb = vec3(1.0);
@@ -803,4 +836,5 @@ void main() {
     imageStore(outLight, px, vec4(c, 1.0));
     imageStore(outAlbedo, px, vec4(sqrt(clamp(alb, 0.0, 1.0)), water ? 0.0 : 1.0)); // stored as sqrt for 8-bit precision; a = 0 water
     imageStore(outGeom, px, vec4(n, dist));
+    imageStore(outHaze, px, uView == 0 ? haze : vec4(0.0));
 }

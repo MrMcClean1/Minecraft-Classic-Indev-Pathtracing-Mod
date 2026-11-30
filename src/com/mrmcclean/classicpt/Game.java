@@ -85,6 +85,59 @@ final class Game {
     byte[] blocks() { try { return (byte[]) lvBlocks.get(level); } catch (Exception e) { return null; } }
     /** Indev's block data array (upper 4 bits are block metadata, e.g. wall torch facing); null on Classic. */
     byte[] data() { try { return lvData == null ? null : (byte[]) lvData.get(level); } catch (Exception e) { return null; } }
+    // the level's mobs (bots and you among them), for the tracer's shadows: their list and collision boxes
+    //   Classic: level.blockMap.all, entity.bb (x0 y0 z0 x1 y1 z1), entity.removed
+    //   Indev:   level.r.e,          entity.r  (a b c d e f),       entity.u
+    private Field enMap, enList, enBox, enRemoved;
+    private Field[] boxCorner;
+    private boolean enBroken;
+
+    /** Up to max collision boxes of the level's live entities, nearest to (cx, cy, cz) first: 8 floats each, min x y z at 0, max x y z at 4. */
+    int entityBoxes(float[] out, int max, float cx, float cy, float cz) {
+        if (enBroken || level == null) return 0;
+        try {
+            if (enMap == null) enMap = field(level.getClass(), indev ? "r" : "blockMap");
+            Object map = enMap.get(level);
+            if (map == null) return 0;
+            if (enList == null) enList = field(map.getClass(), indev ? "e" : "all");
+            java.util.List<?> all = (java.util.List<?>) enList.get(map);
+            if (all == null || all.isEmpty()) return 0;
+            java.util.List<float[]> found = new java.util.ArrayList<float[]>();
+            Object me = fPlayer.get(mc);
+            float[] eye = view(0f);
+            if (eye != null) { // you: your own box from where your eyes are (the game's may lag behind a move)
+                float[] q = {eye[0] - 0.3f, eye[1] - 1.62f, eye[2] - 0.3f, eye[0] + 0.3f, eye[1] + 0.18f, eye[2] + 0.3f, 0f};
+                found.add(q);
+            }
+            for (Object e : all.toArray()) {
+                if (e == null || e == me) continue;
+                if (enBox == null) { enBox = field(e.getClass(), indev ? "r" : "bb"); enRemoved = field(e.getClass(), indev ? "u" : "removed"); }
+                if (enRemoved.getBoolean(e)) continue;
+                Object b = enBox.get(e);
+                if (b == null) continue;
+                if (boxCorner == null) {
+                    String[] n = indev ? new String[]{"a", "b", "c", "d", "e", "f"} : new String[]{"x0", "y0", "z0", "x1", "y1", "z1"};
+                    boxCorner = new Field[6];
+                    for (int i = 0; i < 6; i++) boxCorner[i] = field(b.getClass(), n[i]);
+                }
+                float[] q = new float[7];
+                for (int i = 0; i < 6; i++) q[i] = boxCorner[i].getFloat(b);
+                if (q[3] - q[0] > 4 || q[4] - q[1] > 6 || q[3] < q[0]) continue; // not a mob's box
+                float dx = (q[0] + q[3]) / 2 - cx, dy = (q[1] + q[4]) / 2 - cy, dz = (q[2] + q[5]) / 2 - cz;
+                q[6] = dx * dx + dy * dy + dz * dz;
+                if (q[6] < 24 * 24) found.add(q); // further away their shadows are too small to see
+            }
+            java.util.Collections.sort(found, new java.util.Comparator<float[]>() { public int compare(float[] a, float[] b) { return Float.compare(a[6], b[6]); } });
+            int n = Math.min(max, found.size());
+            for (int i = 0; i < n; i++) { System.arraycopy(found.get(i), 0, out, i * 8, 3); System.arraycopy(found.get(i), 3, out, i * 8 + 4, 3); } // min, max as two vec4s
+            return n;
+        } catch (Throwable t) {
+            enBroken = true;
+            Hooks.log("mob shadows off: the level's entities weren't found (" + t + ")");
+            return 0;
+        }
+    }
+
     /** Classic's water level around the map; Indev keeps it elsewhere, so -1 (the tracer looks at the map's edge). */
     int waterLevel() { try { return lvWater == null ? -1 : lvWater.getInt(level); } catch (Exception e) { return -1; } }
 

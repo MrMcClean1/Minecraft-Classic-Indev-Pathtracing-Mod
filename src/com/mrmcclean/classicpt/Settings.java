@@ -64,6 +64,8 @@ final class Settings {
     int preset = 1, denoiser = 2, look = 1, view = 0;
     int bounces = 2, samples = 2;
     float renderScale = 1f, brightness = 1f, cloudShadows = 0.55f, fogDistance = 0f;
+    /** Auto render scale (on by default, as Beta PT's Auto): the render scale is the most it uses; it goes lower to hold 60 fps. */
+    boolean autoScale = true;
     int reflections = REFLECT_WATER;
     boolean waving = false, waves = true, clouds = true, heldLight = true;
     boolean wetSurfaces = true, rainHaze = false, darkNights = false;
@@ -156,7 +158,9 @@ final class Settings {
         if (p.getProperty("look") != null) look = Math.max(0, Math.min(LOOKS.length - 1, i(p, "look", look)));
         else if (p.getProperty("look.realism") != null) { float r = f(p, "look.realism", 0.25f); look = r < 0.125f ? 0 : r < 0.625f ? 1 : 2; }
         bounces = i(p, "bounces", bounces); samples = i(p, "samples", samples);
-        renderScale = f(p, "renderScale", renderScale); brightness = f(p, "brightness", brightness);
+        if (!"auto".equalsIgnoreCase(p.getProperty("renderScale", "").trim())) renderScale = f(p, "renderScale", renderScale);
+        autoScale = !"false".equalsIgnoreCase(p.getProperty("renderScale.auto", "true").trim()); // renderScale.auto=false: a fixed scale
+        brightness = f(p, "brightness", brightness);
         cloudShadows = f(p, "cloudShadows", cloudShadows); fogDistance = f(p, "fogDistance", fogDistance);
         String rf = p.getProperty("reflections");
         if (rf != null) {
@@ -204,7 +208,7 @@ final class Settings {
         p.setProperty("look", "" + look);
         p.setProperty("look.realism", look == 0 ? "0.0" : look == 1 ? "0.25" : "1.0");
         p.setProperty("bounces", "" + bounces); p.setProperty("samples", "" + samples);
-        p.setProperty("renderScale", "" + renderScale); p.setProperty("brightness", "" + brightness); p.setProperty("sharpen", "" + sharpen);
+        p.setProperty("renderScale", "" + renderScale); p.setProperty("renderScale.auto", "" + autoScale); p.setProperty("brightness", "" + brightness); p.setProperty("sharpen", "" + sharpen);
         p.setProperty("cloudShadows", "" + cloudShadows); p.setProperty("fogDistance", "" + fogDistance); p.setProperty("traceDistance", "" + traceDistance);
         p.setProperty("reflections", "" + reflections); p.setProperty("fx.wavingPlants", "" + waving); p.setProperty("fx.waterWaves", "" + waves);
         p.setProperty("fx.wetSurfaces", "" + wetSurfaces); p.setProperty("fx.rainHaze", "" + rainHaze); p.setProperty("nights", darkNights ? "dark" : "bright");
