@@ -69,8 +69,10 @@ around the map) with the game's picture and the traced one at each quality prese
 frame time of each), checks your shadow (`shadow-on.png`, `shadow-off.png`) and that Auto render scale lowers the
 scale under a heavy load.
 
-**Styles.** Beta (Classic/Indev) and Faithful keep a Vanilla+ look: clear water, lightly tinted cyan as Tekkit's
-(you see the bed through it), caves dark but readable; Realistic and Cinematic have deeper blue water and caves as
+**Styles.** Beta (Classic/Indev) and Faithful keep a Vanilla+ look: water as the game draws it (its texture's blue
+over the bed at the texture's own 54%, the bed darker and a little bluer under it, as the game shades it), caves
+dark but readable; in Classic 0.30 their shadows are lifted toward the game's flat shading (Classic style most,
+Faithful less) and lamps stay faint (Classic has no light from blocks); Realistic and Cinematic have deeper blue water and caves as
 dark as they are. **Light underground**: skylight, haze and mist only where the sky is open above (a check traced a
 hair off straight up: exactly vertical, the block walk never moved on); a ray leaving the level through its bottom, or
 a side below the ground around it, meets rock, not sky; torches, fire and lava fade out by 15 blocks and at most six
