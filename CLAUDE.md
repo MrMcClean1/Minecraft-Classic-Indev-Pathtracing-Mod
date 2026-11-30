@@ -29,5 +29,6 @@ NVIDIA: DLSS 5 (`kFeatureDLSS_NR`) has no Streamline plugin or header yet (SDK 2
 | Vulkan side | VkLive (tracer + NVIDIA), VkBase, NvFeatures, VkPresent | `vk/`: VkNv (NVIDIA only, the OpenGL hand-off from VkLive), VkBase/NvFeatures/VkPresent copied with the package renamed: change both |
 | Vulkan hardware tracer, DeepDVC | yes | not ported (the tracer stays OpenGL compute) |
 | FSR 3.1, god rays, snow sparkle, Fast leaves, on at start | menu | `upscaler=fsr` (`Fsr3`, `Fsr3Bindings`, `FsrShaders`, AMD's shaders in assets/classicpt/fsr3, fed dlss_inputs' depth and motion), `fx.godRays`, `fx.snowSparkle`, `leaves=fast`, `enabled`: all off by default here |
-| Mobs in the trace, far terrain | yes | not yet |
+| Mobs in the trace, far terrain | yes | mobs not traced (the game draws them), but they cast shadows: their boxes (Game.entityBoxes, Tracer.mobs, trace.comp mobShadow), your own from your eyes |
+| Auto render scale | Auto (60 fps) | `renderScale.auto` (on by default), Tracer's autoNow from whole-frame times |
 | Game's mobs, bots, particles, cracks, outline, hand over the picture | the picture fills the depth buffer, the game draws them after | the same since 2026-11-22: `Hooks.afterTerrain` (injected after the solid terrain pass by `tweak/Hook.hookWorld`) draws the picture with traced depth; `hideStart/hideEnd` blank the game's clouds, sky plane, water and map edge it stands in for. Before that the picture went over everything before the HUD (still the fallback if the hook isn't found) |

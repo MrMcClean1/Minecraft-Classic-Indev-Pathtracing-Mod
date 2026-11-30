@@ -7,6 +7,7 @@ layout(rgba16f, binding = 0) uniform readonly image2D uLight;
 layout(rgba8, binding = 1) uniform readonly image2D uAlbedo;
 layout(rgba8, binding = 2) uniform writeonly image2D outImage;
 layout(binding = 0) uniform sampler2D uBloom;
+layout(rgba16f, binding = 3) uniform readonly image2D uHaze; // haze and fog (trace.comp): colour, amount, put on after the denoiser
 
 uniform ivec2 uRes;
 uniform float uExposure, uBrightness;
@@ -42,10 +43,16 @@ void main() {
     vec3 alb = imageLoad(uAlbedo, px).rgb;
     alb *= alb;
     vec3 c = max(imageLoad(uLight, px).rgb, vec3(0.0));
-    if (uLook == 0) c = c * 0.8 + 0.35 * dot(c, vec3(0.333)) + 0.08;   // fill the shadows in, like the game
+    bool water = imageLoad(uAlbedo, px).a < 0.5;
+    if (uLook == 0 && water) { // water's light carries its colour: the same fill, but on its brightness only (it went lilac)
+        float l = dot(c, LUMA), l2 = dot(c * 0.8 + 0.35 * dot(c, vec3(0.333)) + 0.08, LUMA);
+        c *= l2 / max(l, 1e-4);
+    } else if (uLook == 0) c = c * 0.8 + 0.35 * dot(c, vec3(0.333)) + 0.08;   // fill the shadows in, like the game
     else if (uLook == 2) c = lumaContrast(c, 1.15);
     else if (uLook == 3) c = lumaContrast(c, 1.06);
     c *= alb * uExposure * uBrightness;
+    vec4 hz = imageLoad(uHaze, px);
+    c = mix(c, hz.rgb * uExposure * uBrightness, clamp(hz.a, 0.0, 1.0));
     if (uCinematic != 0) {
         vec2 uv = (vec2(px) + 0.5) / vec2(uRes);
         c += max(textureLod(uBloom, uv, 0.0).rgb, vec3(0.0)) * 0.16;

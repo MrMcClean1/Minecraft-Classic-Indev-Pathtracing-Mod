@@ -38,8 +38,8 @@ final class Tracer {
     final Settings settings = new Settings();
     boolean ok, failed;
     String status = "not started";
-    private int prog, progTemporal, progAtrous, progCompose, progBloom, progInputs, progRrPrep, progTonemap, progRcas, worldTex, atlasTex, cloudsTex, infoBuf, lightBuf;
-    private int lightTex, albedoTex, outTex, sharpTex, bloomA, bloomB, bloomW, bloomH;
+    private int prog, progTemporal, progAtrous, progCompose, progBloom, progInputs, progRrPrep, progTonemap, progRcas, worldTex, atlasTex, cloudsTex, infoBuf, lightBuf, mobBuf;
+    private int lightTex, albedoTex, outTex, sharpTex, bloomA, bloomB, bloomW, bloomH, hazeTex;
     // NVIDIA: DLSS's depth and motion, Ray Reconstruction's inputs (render size) and its tone-mapped result (window size)
     private int depthTex, motionTex, rrHdr, rrDiffuse, rrNormal, rrSpecular, rrOut, rrOutW, rrOutH;
     private static final float NEAR = 0.05f;
@@ -71,6 +71,15 @@ final class Tracer {
     private float lastTan = (float) Math.tan(Math.toRadians(70) / 2), lastAspect = 16f / 9f, prevTan = -1f;
     private boolean prevThirdPerson;
     int lightCount, layersUploaded;
+    // Auto render scale (Settings.autoScale): the scale now, and the frame times it goes by
+    private float autoNow = -1, autoBase = -1;
+    private long lastRenderNs, lastAdjustNs;
+    private double ftSum;
+    private int ftN;
+    /** The render scale in use (Auto's current one, or the set one). */
+    float scaleNow() { return settings.autoScale && autoNow > 0 ? autoNow : settings.renderScale; }
+    private ShortBuffer layerBuf; // one level layer for the GPU, kept (a new native buffer each frame water flowed was a stutter)
+    private FloatBuffer lightsBuf;
     double lastMs;
     boolean photo;                      // photo mode: add up until clean, then save
     String photoSaved;
@@ -107,6 +116,9 @@ final class Tracer {
             atlasTex = loadTexture("/terrain.png", false);
             cloudsTex = loadTexture("/clouds.png", true);
             infoBuf = blockTable();
+            mobBuf = GL15.glGenBuffers(); // the mobs' boxes, for their shadows
+            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, mobBuf);
+            GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, MAX_MOBS * 32L, GL15.GL_DYNAMIC_DRAW);
             lightBuf = GL15.glGenBuffers();
             GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, lightBuf);
             GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, MAX_LIGHTS * 16L, GL15.GL_DYNAMIC_DRAW);
@@ -326,7 +338,8 @@ final class Tracer {
             }
             if (!diff) continue;
             System.arraycopy(blocks, o, copy, o, layer);
-            if (buf == null) buf = BufferUtils.createShortBuffer(layer);
+            if (layerBuf == null || layerBuf.capacity() < layer) layerBuf = BufferUtils.createShortBuffer(layer);
+            buf = layerBuf;
             buf.clear();
             for (int i = o; i < o + layer; i++) {
                 int m = hasMeta ? (data[i] >>> 4) & 15 : 0;
@@ -341,6 +354,25 @@ final class Tracer {
             GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
             layersUploaded++;
         }
+    }
+
+    static final int MAX_MOBS = 16;
+    static boolean mobShadowsOff; // the test's picture without them
+    float[] lastSun = {0.35f, 0.86f, 0.37f}; // where the sun (or moon) was last frame (the test aims at your shadow)
+    int mobCount;
+    private final float[] mobBoxes = new float[MAX_MOBS * 8];
+    private FloatBuffer mobFb;
+
+    /** The nearest mobs' boxes (bots and you too) each frame, for the shadows they cast (the game draws the mobs themselves). */
+    private void mobs(float[] v) {
+        mobCount = g.entityBoxes(mobBoxes, MAX_MOBS, v[0], v[1], v[2]);
+        if (mobCount == 0) return;
+        if (mobFb == null) mobFb = BufferUtils.createFloatBuffer(MAX_MOBS * 8);
+        mobFb.clear();
+        mobFb.put(mobBoxes, 0, mobCount * 8).flip();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, mobBuf);
+        GL15.glBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0, mobFb);
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
     }
 
     /** The nearest light-giving blocks (torches, fire, lava with air over it), for the shader to pick from. */
@@ -359,7 +391,9 @@ final class Tracer {
                 }
         Collections.sort(found, new Comparator<int[]>() { public int compare(int[] a, int[] b) { return a[4] - b[4]; } });
         lightCount = Math.min(MAX_LIGHTS, found.size());
-        FloatBuffer f = BufferUtils.createFloatBuffer(MAX_LIGHTS * 4);
+        if (lightsBuf == null) lightsBuf = BufferUtils.createFloatBuffer(MAX_LIGHTS * 4);
+        FloatBuffer f = lightsBuf;
+        f.clear();
         for (int i = 0; i < lightCount; i++) {
             int[] l = found.get(i);
             float ox = 0.5f, oy = 0.5f, oz = 0.5f;
@@ -397,11 +431,12 @@ final class Tracer {
     private void targets(int w, int h) {
         if (w == outW && h == outH && outTex != 0) return;
         if (outTex != 0) {
-            GL11.glDeleteTextures(lightTex); GL11.glDeleteTextures(albedoTex); GL11.glDeleteTextures(outTex); GL11.glDeleteTextures(sharpTex);
+            GL11.glDeleteTextures(lightTex); GL11.glDeleteTextures(albedoTex); GL11.glDeleteTextures(outTex); GL11.glDeleteTextures(sharpTex); GL11.glDeleteTextures(hazeTex);
             for (int t : new int[]{depthTex, motionTex, rrHdr, rrDiffuse, rrNormal, rrSpecular}) GL11.glDeleteTextures(t);
             for (int i = 0; i < 2; i++) { GL11.glDeleteTextures(geomTex[i]); GL11.glDeleteTextures(accumTex[i]); GL11.glDeleteTextures(tmpTex[i]); }
         }
         lightTex = texture(w, h, GL30.GL_RGBA16F, false);
+        hazeTex = texture(w, h, GL30.GL_RGBA16F, false);
         albedoTex = texture(w, h, GL11.GL_RGBA8, false);
         outTex = texture(w, h, GL11.GL_RGBA8, true);
         sharpTex = texture(w, h, GL11.GL_RGBA8, true);
@@ -435,6 +470,7 @@ final class Tracer {
         if (copy == null) return false;
         scan();
         if (frame % 20 == 0) lights(v);
+        mobs(v);
         int w = g.width(), h = g.height();
         if (w <= 0 || h <= 0) return false;
         Settings st = settings;
@@ -442,7 +478,21 @@ final class Tracer {
         boolean dlssFrame = nvUp && st.upscaler == Settings.UPSCALER_DLSS && !photo && st.view == 0 && VkBridge.dlssReady();
         boolean rrFrame = dlssFrame && st.rayReconstruction && !rrFailed && VkBridge.rrReady();
         boolean fsrFrame = !dlssFrame && st.upscaler == Settings.UPSCALER_FSR && !photo && st.view == 0 && !fsr.failed();
-        int tw = Math.max(16, Math.round(w * st.renderScale)), th = Math.max(16, Math.round(h * st.renderScale));
+        float scale = st.renderScale;
+        if (st.autoScale && !dlssFrame && !fsrFrame && !photo) { // Auto: lower the scale to hold 60 fps, back up when there's room
+            long now = System.nanoTime();
+            if (lastRenderNs != 0) { double ms = (now - lastRenderNs) / 1e6; if (ms < 250) { ftSum += ms; ftN++; } }
+            lastRenderNs = now;
+            if (autoNow <= 0 || autoNow > st.renderScale || autoBase != st.renderScale) { autoNow = st.renderScale; autoBase = st.renderScale; } // a preset or the slider set a new most
+            if (ftN >= 30 && now - lastAdjustNs > 1_500_000_000L) {
+                double avg = ftSum / ftN;
+                ftSum = 0; ftN = 0; lastAdjustNs = now;
+                if (avg > 17.5 && autoNow > 0.35f) autoNow = Math.max(0.35f, autoNow - (avg > 30 ? 0.15f : 0.05f));
+                else if (avg < 13.0 && autoNow < st.renderScale) autoNow = Math.min(st.renderScale, autoNow + 0.05f);
+            }
+            scale = autoNow;
+        } else { lastRenderNs = 0; ftSum = 0; ftN = 0; autoNow = -1; }
+        int tw = Math.max(16, Math.round(w * scale)), th = Math.max(16, Math.round(h * scale));
         if (dlssFrame) { // DLSS takes render sizes in a range per mode
             int[] ds = nvSizes(rrFrame, w, h);
             if (ds != null && ds[2] > 0 && ds[4] > 0) { tw = Math.max(ds[2], Math.min(ds[4], tw)); th = Math.max(ds[3], Math.min(ds[5], th)); }
@@ -523,6 +573,7 @@ final class Tracer {
         camera(prog, camNow, tan, aspect, tw, th);
         GL20.glUniform1i(loc(prog, "uFrame"), frame);
         GL20.glUniform1i(loc(prog, "uLightCount"), lightCount);
+        GL20.glUniform1i(loc(prog, "uMobCount"), mobShadowsOff ? 0 : mobCount);
         GL20.glUniform1i(loc(prog, "uSamples"), photo ? Math.max(4, st.samples) : st.samples);
         GL20.glUniform1i(loc(prog, "uBounces"), st.bounces);
         GL20.glUniform1i(loc(prog, "uView"), st.view);
@@ -558,6 +609,7 @@ final class Tracer {
             sun = norm(0.35f, 0.86f, 0.37f);
         }
         GL20.glUniform3f(loc(prog, "uSunDir"), sun[0], sun[1], sun[2]);
+        lastSun = sun;
         GL20.glUniform3f(loc(prog, "uSunColor"), sunR, sunG, sunB);
         GL20.glUniform1f(loc(prog, "uDay"), day);
         GL20.glUniform1i(loc(prog, "uDarkNights"), st.darkNights ? 1 : 0);
@@ -600,9 +652,11 @@ final class Tracer {
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, cloudsTex);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, infoBuf);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, lightBuf);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 4, mobBuf);
         image(0, lightTex, GL15.GL_WRITE_ONLY, GL30.GL_RGBA16F);
         image(1, albedoTex, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
         image(2, geomTex[cur], GL15.GL_WRITE_ONLY, GL30.GL_RGBA16F);
+        image(3, hazeTex, GL15.GL_WRITE_ONLY, GL30.GL_RGBA16F);
         GL43.glDispatchCompute(gx, gy, 1);
         barrier();
 
@@ -672,6 +726,7 @@ final class Tracer {
         image(0, src, GL15.GL_READ_ONLY, GL30.GL_RGBA16F);
         image(1, albedoTex, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
         image(2, outTex, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
+        image(3, hazeTex, GL15.GL_READ_ONLY, GL30.GL_RGBA16F);
         GL43.glDispatchCompute(gx, gy, 1);
         GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
         if (doBloom) { GL13.glActiveTexture(GL13.GL_TEXTURE0); GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0); }
@@ -816,9 +871,10 @@ final class Tracer {
         image(4, rrDiffuse, GL15.GL_WRITE_ONLY, GL30.GL_RGBA16F);
         image(5, rrNormal, GL15.GL_WRITE_ONLY, GL30.GL_RGBA16F);
         image(6, rrSpecular, GL15.GL_WRITE_ONLY, GL30.GL_RGBA16F);
+        image(7, hazeTex, GL15.GL_READ_ONLY, GL30.GL_RGBA16F);
         GL43.glDispatchCompute(gx, gy, 1);
         GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
-        for (int u = 0; u < 7; u++) GL42.glBindImageTexture(u, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
+        for (int u = 0; u < 8; u++) GL42.glBindImageTexture(u, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
         int t = VkBridge.dlssRR(rrHdr, depthTex, motionTex, rrDiffuse, rrSpecular, rrNormal, tw, th, w, h, dlssMode(), nvCamera(c, tan), reset);
         if (t == 0) return false;
         if (rrOut == 0 || rrOutW != w || rrOutH != h) {

@@ -64,7 +64,18 @@ An empty file `.minecraft\classicpt-test\run` arms one launch. The test needs no
 picture, turns the tracer on, lets it add up and takes the traced one, places a block and checks it reaches the
 GPU, and checks the toggle. With the word `rtx` in the run file it then runs DLSS (Performance) and Ray
 Reconstruction and checks each against the native traced picture (`dlss.png`, `rr.png`). Report and pictures in
-`classicpt-test\<date>\`, then the game closes.
+`classicpt-test\<date>\`, then the game closes. With the word `water` it instead looks over a lake (or the sea
+around the map) with the game's picture and the traced one at each quality preset and style (`water-*.png`, with the
+frame time of each), checks your shadow (`shadow-on.png`, `shadow-off.png`) and that Auto render scale lowers the
+scale under a heavy load.
+
+**Water** is drawn as in Beta PT: its own colour on the surface, lit by the sky and the sun, laid over what's under
+it, and the reflection blended in by the angle every sample (it used to be picked at random, which gave grain and
+lost the blue). **Haze and fog** go on after the denoiser (they were divided by each pixel's texture colour and then
+blurred across textures, which turned leaves pink and dirt grey in Realistic and Cinematic). **Shadows of mobs,
+bots and you**: the nearest 16 mobs' boxes (within 24 blocks) block the sun, your own box from your eyes. **Auto
+render scale** (on by default, `renderScale.auto=false` turns it off; the settings screen's first rows): the render
+scale is the most it uses, and it goes lower to hold 60 fps.
 
 ## Modern inventory controls (Indev)
 
