@@ -167,6 +167,41 @@ public class Hook implements Injection, Opcodes {
         return "no " + name + desc + " in " + cn.name;
     }
 
+    /**
+     * Modern inventory controls in Indev's inventory screens (bots/indev/IndevInv, the shared InvControls): calls at the
+     * start of the screen's click a(III)V (handled: the game's own is skipped), its frame a(IIF)V (where the mouse is)
+     * and its key a(CI)V (handled: skipped). Indev only: Classic has no inventory screens.
+     */
+    static final String INV = "com/mrmcclean/classicpt/bots/indev/IndevInv";
+
+    private static void hookInventory(ClassNodeSource source) {
+        ClassNode cn = source.getClass("net/minecraft/client/c/a/j");
+        if (cn == null) return;
+        int done = 0;
+        for (MethodNode m : cn.methods) {
+            InsnList l = new InsnList();
+            LabelNode go = new LabelNode();
+            if (m.name.equals("a") && m.desc.equals("(III)V")) {
+                l.add(new VarInsnNode(ALOAD, 0)); l.add(new VarInsnNode(ILOAD, 1)); l.add(new VarInsnNode(ILOAD, 2)); l.add(new VarInsnNode(ILOAD, 3));
+                l.add(new MethodInsnNode(INVOKESTATIC, INV, "click", "(Ljava/lang/Object;III)Z", false));
+                l.add(new JumpInsnNode(IFEQ, go)); l.add(new InsnNode(RETURN)); l.add(go);
+            } else if (m.name.equals("a") && m.desc.equals("(IIF)V")) {
+                l.add(new VarInsnNode(ALOAD, 0)); l.add(new VarInsnNode(ILOAD, 1)); l.add(new VarInsnNode(ILOAD, 2));
+                l.add(new MethodInsnNode(INVOKESTATIC, INV, "render", "(Ljava/lang/Object;II)V", false));
+            } else if (m.name.equals("a") && m.desc.equals("(CI)V")) {
+                l.add(new VarInsnNode(ALOAD, 0)); l.add(new VarInsnNode(ILOAD, 2));
+                l.add(new MethodInsnNode(INVOKESTATIC, INV, "key", "(Ljava/lang/Object;I)Z", false));
+                l.add(new JumpInsnNode(IFEQ, go)); l.add(new InsnNode(RETURN)); l.add(go);
+            } else continue;
+            m.instructions.insert(l);
+            m.maxStack = Math.max(m.maxStack, 4);
+            done++;
+        }
+        source.overrideClass(cn);
+        System.setProperty("classicpt.inventory", done + " of 3");
+        System.out.println("[ClassicPT] inventory controls hooked: " + done + " of 3");
+    }
+
     private static AbstractInsnNode prev(AbstractInsnNode n) { do n = n.getPrevious(); while (n != null && n.getOpcode() < 0); return n; }
     private static AbstractInsnNode next(AbstractInsnNode n) { do n = n.getNext(); while (n != null && n.getOpcode() < 0); return n; }
 
@@ -174,6 +209,7 @@ public class Hook implements Injection, Opcodes {
     public boolean apply(ClassNodeSource source, LaunchConfig config) {
         hookLoader(source);
         hookArrowKey(source);
+        hookInventory(source);
         hookWorld(source);
         for (String[] t : TARGETS) {
             ClassNode cn = source.getClass(t[0]);

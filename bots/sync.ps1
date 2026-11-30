@@ -18,4 +18,7 @@ foreach ($n in $shared) {
   $t = $t.Replace('    boolean craft(int out, int outCount, int[] needs) {', "    boolean craft(int out, int outCount, int[] needs) {`n        if (!Names.CRAFTING) return false;")
   [IO.File]::WriteAllText("$to\$n.java", $t)
 }
+# the modern inventory controls (Indev only: Classic has no inventory screens), beside Indev's own IndevInv
+$t = [IO.File]::ReadAllText((Join-Path (Split-Path $From) 'inv\InvControls.java')).Replace('package com.mrmcclean.betapt.inv;', 'package com.mrmcclean.classicpt.bots;')
+[IO.File]::WriteAllText("$PSScriptRoot\indev\InvControls.java", $t)
 "synced $($shared.Count) files from $From"

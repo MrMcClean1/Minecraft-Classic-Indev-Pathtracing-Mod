@@ -22,9 +22,11 @@ public final class Entry {
             Bots.init();
             BotsClient.chat = ChatLines::add;
             BotTest.init(mc);
+            IndevInvTest.init(mc);
             drawBots();
         }
         BotTest.frame(mc);
+        IndevInvTest.frame(mc);
         boolean t = Keyboard.isCreated() && Keyboard.isKeyDown(Keyboard.KEY_T), slash = Keyboard.isCreated() && Keyboard.isKeyDown(Keyboard.KEY_SLASH);
         if (mc.world != null && mc.player != null && mc.screen == null && !BotTest.ON) {
             if (t && !tWas) mc.openScreen(new ChatScreen(""));

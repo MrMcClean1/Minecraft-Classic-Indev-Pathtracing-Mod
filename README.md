@@ -66,6 +66,26 @@ GPU, and checks the toggle. With the word `rtx` in the run file it then runs DLS
 Reconstruction and checks each against the native traced picture (`dlss.png`, `rr.png`). Report and pictures in
 `classicpt-test\<date>\`, then the game closes.
 
+## Modern inventory controls (Indev)
+
+On by default in Indev's inventory screens, the same as Alpha PT's (`InvControls`, copied in by `bots\sync.ps1`;
+Indev's side is `bots\indev\IndevInv.java`, called from hooks `tweak/Hook.hookInventory` writes into the screen's
+click, frame and key methods):
+
+| Control | What it does |
+|---|---|
+| Shift-click a crafting result | Crafts everything the grid can make, into your inventory |
+| Ctrl-click a crafting result | Crafts one stack into your inventory |
+| Shift-click a stack | Moves it to the other side: chest and you, hotbar and the rest of your inventory, armour onto you, ore and fuel into the right furnace slot |
+| Left-click + drag a stack | Spreads it evenly over the slots you drag across |
+| Right-click + drag a stack | Puts one item in each slot you drag across |
+| Double-click an item | Gathers that item from the screen into a full stack in your hand |
+| Number key over an item | Swaps it with that hotbar slot |
+
+Each can be switched off in `.minecraft\config\inventorycontrols.properties` (`enabled=false`: all). Classic 0.30
+has no item inventory screen, so nothing changes there. Test: an empty file `.minecraft\inventorycontrols-test\run`
+arms one launch (`IndevInvTest`, report in `inventorycontrols-test\report.txt`).
+
 ## Classic Bots (Indev and Classic 0.30)
 
 The same bots as Alpha PT, Beta PT and the Beta modpack, in Indev 20100223 and Classic 0.30 survival: `/bot on`,
