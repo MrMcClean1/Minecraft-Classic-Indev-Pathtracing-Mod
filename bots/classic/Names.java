@@ -10,6 +10,8 @@ public final class Names {
     static final boolean CRAFTING = false;
     /** Classic counts yaw from north (0 faces -z), the later versions from south: added to a yaw before the usual sums. */
     static final double YAW_OFFSET = 180;
+    static final String ERA_NAME = "Classic 0.30";
+    static final String CHAPTER_KEY = "classic";
 
     private static final String[] NAMES = new String[400];
     static {
