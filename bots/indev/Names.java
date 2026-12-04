@@ -83,6 +83,11 @@ public final class Names {
 
     public static net.minecraft.world.World world(net.minecraft.entity.Entity e) { return Compat.world(e); }
 
+    /** Keeps town plots and bot bases safely inside finite Indev island borders. */
+    static boolean inBounds(net.minecraft.world.World w, int x, int z) {
+        return w != null && x >= 6 && x < w.sizeX - 6 && z >= 6 && z < w.sizeZ - 6;
+    }
+
     private static final int[] HUNGER = new int[400];
     static { HUNGER[260] = 4; HUNGER[282] = 10; HUNGER[297] = 5; HUNGER[319] = 3; HUNGER[320] = 8; HUNGER[322] = 42; HUNGER[349] = 2; HUNGER[350] = 5; }
     static int food(int id) { return id >= 0 && id < HUNGER.length ? HUNGER[id] : 0; }

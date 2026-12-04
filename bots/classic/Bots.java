@@ -303,7 +303,9 @@ public final class Bots {
                 return;
             }
             case "export": {
-                tell(p, BotRoster.exportBots(w, p, a.length > 1 ? a[1] : null));
+                String res = BotRoster.exportBots(w, p, a.length > 1 ? a[1] : null);
+                tell(p, res);
+                if (res.startsWith("Exported ")) ChapterGoals.markExported(p);
                 return;
             }
             case "import": {

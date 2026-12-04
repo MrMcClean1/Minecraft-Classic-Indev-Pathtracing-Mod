@@ -13,7 +13,7 @@ import org.lwjgl.input.Keyboard;
 public final class Entry {
     private Entry() {}
 
-    private static boolean started, tWas, slashWas;
+    private static boolean started, tWas, slashWas, kWas;
 
     public static void frame(Object o) {
         Minecraft mc = (Minecraft) o;
@@ -24,12 +24,16 @@ public final class Entry {
             BotTest.init(mc);
         }
         BotTest.frame(mc);
-        boolean t = Keyboard.isCreated() && Keyboard.isKeyDown(Keyboard.KEY_T), slash = Keyboard.isCreated() && Keyboard.isKeyDown(Keyboard.KEY_SLASH);
+        if (mc.world != null && mc.player != null) ChapterGoals.tick(mc.world, mc.player);
+        boolean t = Keyboard.isCreated() && Keyboard.isKeyDown(Keyboard.KEY_T),
+                slash = Keyboard.isCreated() && Keyboard.isKeyDown(Keyboard.KEY_SLASH),
+                k = Keyboard.isCreated() && Keyboard.isKeyDown(Keyboard.KEY_K);
         if (mc.world != null && mc.player != null && mc.screen == null && !BotTest.ON) {
             if (t && !tWas) mc.openScreen(new ChatScreen(""));
             else if (slash && !slashWas) mc.openScreen(new ChatScreen("/"));
+            else if (k && !kWas) { ChapterGoals.check(mc.world, mc.player); ChapterGoals.showGoals(mc.player); }
         }
-        tWas = t; slashWas = slash;
+        tWas = t; slashWas = slash; kWas = k;
         VoiceChat.tick(mc.world != null && mc.screen == null, mc.player, new java.io.File(".")); // optional voice chat (the game runs in .minecraft)
         if (mc.world != null && mc.screen == null) BotList.nametags(mc); // names over the bots (nametags=true by default)
         if (mc.world != null && mc.screen == null && Keyboard.isCreated() && Keyboard.isKeyDown(Keyboard.KEY_TAB)) BotList.draw(mc); // hold Tab: the bots
@@ -45,6 +49,7 @@ public final class Entry {
         if (msg.trim().isEmpty() || mc.player == null) return;
         if (tryPresetCommand(msg)) return;
         net.minecraft.entity.mob.player.PlayerEntity p = mc.player;
+        if (ChapterGoals.handleCommand(mc.world, p, msg)) return;
         if (!msg.trim().toLowerCase(java.util.Locale.ROOT).startsWith("/bot")) Bots.broadcast(Names.world(p), "<" + p.name + "> " + msg);
         Bots.chat(p, msg);
     }
