@@ -60,5 +60,10 @@ public final class Names {
 
     public static net.minecraft.world.World world(net.minecraft.entity.Entity e) { return Compat.world(e); }
 
+    /** Keeps town plots and bot bases safely inside finite Classic borders. */
+    static boolean inBounds(net.minecraft.world.World w, int x, int z) {
+        return w != null && x >= 6 && x < w.sizeX - 6 && z >= 6 && z < w.sizeZ - 6;
+    }
+
     static int food(int id) { return 0; } // no food in Classic
 }

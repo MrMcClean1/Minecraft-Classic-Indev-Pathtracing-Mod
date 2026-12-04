@@ -189,7 +189,52 @@ public final class IndevInvTest {
                     mc.openScreen(null);
                     next();
                 } break;
-                case 11: finish(); break;
+                case 11: {
+                    // Pack 4 Indev Island Survival + finite-map bounds + BotRoster checks
+                    String prevRoster = BotConfig.rosterFile;
+                    try {
+                        check(IslandSurvival.SCENARIOS.size() == 6 && IslandSurvival.findScenario("castaway") != null,
+                                "Indev Island Survival has 6 scenarios (castaway, paradise, sky, woods, hell, flat)");
+                        check(Names.inBounds(mc.world, mc.world.sizeX / 2, mc.world.sizeZ / 2)
+                                && !Names.inBounds(mc.world, 2, 2)
+                                && !Names.inBounds(mc.world, mc.world.sizeX - 2, mc.world.sizeZ - 2),
+                                "Indev finite-map bounds protect island borders (" + mc.world.sizeX + "x" + mc.world.sizeZ + ")");
+
+                        // Goal check: Crafting Table ticks off
+                        clear(inv);
+                        inv.setItem(0, new ItemStack(58, 1, 0));
+                        IslandSurvival.checkGoals(mc.world, p);
+                        check(IslandSurvival.reachedGoals().contains("table"),
+                                "Indev Island Survival goals: Crafting Table ticks off");
+                        clear(inv);
+
+                        // Cross-era BotRoster export/import round-trip in Indev
+                        File tmpRoster = File.createTempFile("indev-tta-roster-", ".properties");
+                        tmpRoster.delete();
+                        BotConfig.rosterFile = tmpRoster.getAbsolutePath();
+                        BotEntity b = Bots.factory.apply(mc.world);
+                        b.setBotName("IslandScout");
+                        b.owner = p.name;
+                        b.setPositionAndAngles(p.x + 2, p.y, p.z, 0, 0);
+                        b.inv[0] = new ItemStack(278, 1, 0); // diamond pickaxe
+                        mc.world.addEntity(b);
+                        String exp = BotRoster.exportBots(mc.world, p, "IslandScout");
+                        b.remove();
+                        String imp = BotRoster.importBots(mc.world, p, "IslandScout");
+                        BotEntity restored = null;
+                        for (BotEntity x : Bots.bots(mc.world))
+                            if ("IslandScout".equals(x.botName())) restored = x;
+                        check(exp.startsWith("Exported 1 bot") && imp.startsWith("Imported 1 bot")
+                                && restored != null && restored.inv[0] != null && restored.inv[0].id == 278,
+                                "Indev BotRoster export/import preserves name and diamond pickaxe keepsake");
+                        if (restored != null) restored.remove();
+                        tmpRoster.delete();
+                    } finally {
+                        BotConfig.rosterFile = prevRoster;
+                    }
+                    next();
+                } break;
+                case 12: finish(); break;
                 default: break;
             }
         } catch (Throwable t) {
