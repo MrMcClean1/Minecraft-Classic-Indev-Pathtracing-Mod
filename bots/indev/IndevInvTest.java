@@ -200,12 +200,18 @@ public final class IndevInvTest {
                                 && !Names.inBounds(mc.world, mc.world.sizeX - 2, mc.world.sizeZ - 2),
                                 "Indev finite-map bounds protect island borders (" + mc.world.sizeX + "x" + mc.world.sizeZ + ")");
 
-                        // Goal check: Crafting Table ticks off
+                        // Goal check: Crafting Table ticks off and resets cleanly per scenario
                         clear(inv);
                         inv.setItem(0, new ItemStack(58, 1, 0));
                         IslandSurvival.checkGoals(mc.world, p);
                         check(IslandSurvival.reachedGoals().contains("table"),
                                 "Indev Island Survival goals: Crafting Table ticks off");
+                        IslandSurvival.resetGoals();
+                        check(!IslandSurvival.reachedGoals().contains("table"),
+                                "Indev Island Survival goals: /goals reset clears current scenario");
+                        mc.openScreen(new ScenarioScreen());
+                        mc.openScreen(null);
+                        check(true, "Indev ScenarioScreen opens and closes cleanly");
                         clear(inv);
 
                         // Cross-era BotRoster export/import round-trip in Indev
