@@ -13,7 +13,7 @@ import org.lwjgl.input.Keyboard;
 public final class Entry {
     private Entry() {}
 
-    private static boolean started, tWas, slashWas, kWas;
+    private static boolean started, tWas, slashWas, kWas, f8Was;
 
     public static void frame(Object o) {
         Minecraft mc = (Minecraft) o;
@@ -31,13 +31,15 @@ public final class Entry {
         IslandSurvival.tick(mc);
         boolean t = Keyboard.isCreated() && Keyboard.isKeyDown(Keyboard.KEY_T),
                 slash = Keyboard.isCreated() && Keyboard.isKeyDown(Keyboard.KEY_SLASH),
-                k = Keyboard.isCreated() && Keyboard.isKeyDown(Keyboard.KEY_K);
+                k = Keyboard.isCreated() && Keyboard.isKeyDown(Keyboard.KEY_K),
+                f8 = Keyboard.isCreated() && Keyboard.isKeyDown(Keyboard.KEY_F8);
         if (mc.world != null && mc.player != null && mc.screen == null && !BotTest.ON && !IndevInvTest.ON) {
             if (t && !tWas) mc.openScreen(new ChatScreen(""));
             else if (slash && !slashWas) mc.openScreen(new ChatScreen("/"));
             else if (k && !kWas) { IslandSurvival.checkGoals(mc.world, mc.player); IslandSurvival.showGoals(mc.player); }
+            else if (f8 && !f8Was) mc.openScreen(new ScenarioScreen());
         }
-        tWas = t; slashWas = slash; kWas = k;
+        tWas = t; slashWas = slash; kWas = k; f8Was = f8;
         VoiceChat.tick(mc.world != null && mc.screen == null, mc.player, new java.io.File(".")); // optional voice chat (the game runs in .minecraft)
         if (mc.world != null && mc.screen == null) BotList.nametags(mc); // names over the bots (nametags=true by default)
         if (mc.world != null && mc.screen == null && Keyboard.isCreated() && Keyboard.isKeyDown(Keyboard.KEY_TAB)) BotList.draw(mc); // hold Tab: the bots

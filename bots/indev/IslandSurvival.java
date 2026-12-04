@@ -64,8 +64,18 @@ public final class IslandSurvival {
     public static String activeScenario = "castaway";
     public static boolean autoTowns = true;
     private static boolean loaded = false;
-    private static final Set<String> reached = new LinkedHashSet<String>();
+    private static final Map<String, Set<String>> reachedByScenario = new LinkedHashMap<String, Set<String>>();
     private static int tickCount = 0;
+
+    private static Set<String> currentSet() {
+        String key = activeScenario == null || activeScenario.isEmpty() ? "castaway" : activeScenario;
+        Set<String> s = reachedByScenario.get(key);
+        if (s == null) {
+            s = new LinkedHashSet<String>();
+            reachedByScenario.put(key, s);
+        }
+        return s;
+    }
 
     private static File configFile() { return new File("config", "indev-island.properties"); }
     private static File goalsFile() { return new File("config", "indev-goals.properties"); }
@@ -102,7 +112,7 @@ public final class IslandSurvival {
     }
 
     private static void loadGoals() {
-        reached.clear();
+        reachedByScenario.clear();
         File f = goalsFile();
         if (!f.isFile()) return;
         Properties p = new Properties();
@@ -110,7 +120,13 @@ public final class IslandSurvival {
             FileInputStream in = new FileInputStream(f);
             try { p.load(in); } finally { in.close(); }
             for (String k : p.stringPropertyNames()) {
-                if ("true".equalsIgnoreCase(p.getProperty(k))) reached.add(k);
+                if (!"true".equalsIgnoreCase(p.getProperty(k))) continue;
+                int dot = k.indexOf('.');
+                String sc = dot > 0 ? k.substring(0, dot) : activeScenario;
+                String gid = dot > 0 ? k.substring(dot + 1) : k;
+                Set<String> s = reachedByScenario.get(sc);
+                if (s == null) { s = new LinkedHashSet<String>(); reachedByScenario.put(sc, s); }
+                s.add(gid);
             }
         } catch (Throwable ignored) {}
     }
@@ -120,11 +136,19 @@ public final class IslandSurvival {
         if (f.getParentFile() != null) f.getParentFile().mkdirs();
         Properties p = new Properties();
         p.setProperty("_scenario", activeScenario);
-        for (String id : reached) p.setProperty(id, "true");
+        for (Map.Entry<String, Set<String>> e : reachedByScenario.entrySet()) {
+            for (String id : e.getValue()) p.setProperty(e.getKey() + "." + id, "true");
+        }
         try {
             FileOutputStream out = new FileOutputStream(f);
-            try { p.store(out, "Indev Island Survival goals progress"); } finally { out.close(); }
+            try { p.store(out, "Indev Island Survival goals progress (per scenario)"); } finally { out.close(); }
         } catch (Throwable ignored) {}
+    }
+
+    public static void resetGoals() {
+        load();
+        currentSet().clear();
+        saveGoals();
     }
 
     public static Scenario findScenario(String id) {
@@ -157,19 +181,20 @@ public final class IslandSurvival {
     public static void tick(Minecraft mc) {
         load();
         if (mc == null || mc.world == null || mc.player == null) return;
-        if (!enabled && reached.isEmpty()) return;
+        if (!enabled && currentSet().isEmpty()) return;
         if (++tickCount % 40 != 0) return;
         checkGoals(mc.world, mc.player);
     }
 
     public static Set<String> reachedGoals() {
         load();
-        return Collections.unmodifiableSet(reached);
+        return Collections.unmodifiableSet(currentSet());
     }
 
     public static int checkGoals(World w, PlayerEntity p) {
         load();
         if (w == null || p == null) return 0;
+        Set<String> reached = currentSet();
         int newly = 0;
         int townBuildings = Town.buildingCount(w);
         boolean hasTown = !Town.ALL.isEmpty();
@@ -213,6 +238,7 @@ public final class IslandSurvival {
 
     public static void showGoals(PlayerEntity p) {
         load();
+        Set<String> reached = currentSet();
         Scenario cur = findScenario(activeScenario);
         String label = cur == null ? activeScenario : cur.title;
         Names.tell(p, "Indev Island Survival [" + label + "] (" + reached.size() + "/" + GOALS.size() + " goals):");
@@ -227,6 +253,11 @@ public final class IslandSurvival {
         if (raw == null) return false;
         String m = raw.trim();
         String lower = m.toLowerCase(Locale.ROOT);
+        if (lower.equals("/goals reset")) {
+            resetGoals();
+            Names.tell(p, "Reset goals for scenario '" + activeScenario + "'.");
+            return true;
+        }
         if (lower.equals("/goals")) {
             if (mc != null && mc.world != null && p != null) checkGoals(mc.world, p);
             showGoals(p);
@@ -234,8 +265,12 @@ public final class IslandSurvival {
         }
         if (lower.equals("/scenario") || lower.startsWith("/scenario ")) {
             String arg = m.length() > 9 ? m.substring(9).trim().toLowerCase(Locale.ROOT) : "list";
+            if (arg.equals("ui") || arg.equals("menu")) {
+                if (mc != null) mc.openScreen(new ScenarioScreen());
+                return true;
+            }
             if (arg.isEmpty() || arg.equals("list")) {
-                Names.tell(p, "Indev Island Survival scenarios (current: " + activeScenario + "):");
+                Names.tell(p, "Indev Island Survival scenarios (current: " + activeScenario + ", press F8 for menu):");
                 for (Scenario s : SCENARIOS) {
                     Names.tell(p, "  /scenario " + s.id + " - " + s.title + ": " + s.desc);
                 }
