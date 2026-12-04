@@ -11,14 +11,34 @@ import java.io.InputStream;
 final class FsrShaders {
     private FsrShaders() {}
 
-    static int load(String name, java.util.function.UnaryOperator<String> edit) {
-        String source;
-        try (InputStream in = FsrShaders.class.getResourceAsStream("/assets/classicpt/" + name)) {
-            if (in == null) throw new java.io.IOException("missing shader " + name);
+    private static String readResource(String path) throws java.io.IOException {
+        try (InputStream in = FsrShaders.class.getResourceAsStream("/assets/classicpt/" + path)) {
+            if (in == null) throw new java.io.IOException("missing shader " + path);
             ByteArrayOutputStream b = new ByteArrayOutputStream();
             byte[] buf = new byte[65536];
             for (int n; (n = in.read(buf)) > 0; ) b.write(buf, 0, n);
-            source = edit.apply(new String(b.toByteArray(), "UTF-8"));
+            return new String(b.toByteArray(), "UTF-8");
+        }
+    }
+
+    static String includes(String source) throws java.io.IOException { return includes(source, new java.util.HashSet<String>()); }
+    private static String includes(String source, java.util.Set<String> done) throws java.io.IOException {
+        StringBuilder out = new StringBuilder();
+        for (String line : source.split("\n", -1)) {
+            String t = line.trim();
+            if (t.startsWith("#include \"") && t.endsWith("\"")) {
+                String file = t.substring(10, t.length() - 1);
+                if (done.add(file)) out.append(includes(readResource(file), done));
+                out.append('\n');
+            } else if (!t.startsWith("#extension GL_GOOGLE_include_directive")) out.append(line).append('\n');
+        }
+        return out.toString();
+    }
+
+    static int load(String name, java.util.function.UnaryOperator<String> edit) {
+        String source;
+        try {
+            source = edit.apply(includes(readResource(name)));
         } catch (Exception e) {
             Hooks.log("could not read shader " + name + ": " + e);
             return 0;
