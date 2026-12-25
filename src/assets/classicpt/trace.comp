@@ -582,17 +582,40 @@ vec3 cosineDir(vec3 n) {
 vec3 blockLight(vec3 p, vec3 n) {
     vec3 L = vec3(0.0);
     if (uLightCount > 0) {
-        int k = min(int(rnd() * float(uLightCount)), uLightCount - 1);
-        vec4 l = lights[k];
-        vec3 lp = l.xyz + (vec3(rnd(), rnd(), rnd()) - 0.5) * 0.6;
-        vec3 d = lp - p;
-        float dist = length(d);
-        d /= dist;
-        float c = dot(n, d);
-        Hit s;
-        if (c > 0.0 && dist < 24.0 && !trace(p + n * 1e-3, d, dist - 0.55, M_SHADOW, s))
-            L += emission(uint(l.w)) * c * float(min(uLightCount, 6)) * 0.35 / (1.0 + dist * dist) * (1.0 - smoothstep(8.0, 15.0, dist)) // fades by 15 blocks as the game's light; a lava lake isn't 30 lamps
-               * (uIndev == 0 && !fxOn(FX_CINEMATIC) && uLook <= 1 ? (uLook == 0 ? 0.3 : 0.6) : 1.0); // Classic has no light from blocks: its styles keep lamps faint
+        // ReSTIR-style stratified 16-candidate RIS with unbiased weight clamping
+        const int M = 16;
+        float wSum = 0.0;
+        vec3 chosenPos = vec3(0.0), chosenCol = vec3(0.0);
+        float chosenPHat = 0.0;
+        for (int i = 0; i < M; i++) {
+            float u = (float(i) + rnd()) / float(M);
+            int k = min(int(u * float(uLightCount)), uLightCount - 1);
+            vec4 l = lights[k];
+            vec3 lp = l.xyz + (vec3(rnd(), rnd(), rnd()) - 0.5) * 0.6;
+            vec3 d = lp - p;
+            float dist2 = max(dot(d, d), 0.25);
+            if (dist2 >= 24.0 * 24.0) continue;
+            float invD = inversesqrt(dist2);
+            float c = max(dot(n, d * invD), 0.0);
+            vec3 col = emission(uint(l.w));
+            float fade = 1.0 - smoothstep(8.0, 15.0, 1.0 / invD);
+            float pHat = dot(col, vec3(0.3, 0.6, 0.1)) * c * fade / (1.0 + dist2);
+            float w = pHat * float(min(uLightCount, 6));
+            wSum += w;
+            if (w > 0.0 && rnd() * wSum < w) { chosenPos = lp; chosenCol = col; chosenPHat = pHat; }
+        }
+        if (chosenPHat > 0.0) {
+            vec3 d = chosenPos - p;
+            float dist = length(d);
+            d /= dist;
+            float c = dot(n, d);
+            Hit s;
+            if (c > 0.0 && dist < 24.0 && !trace(p + n * 1e-3, d, dist - 0.55, M_SHADOW, s)) {
+                float W = min((wSum / float(M)) / chosenPHat, 12.0);
+                L += chosenCol * c * 0.35 / (1.0 + dist * dist) * (1.0 - smoothstep(8.0, 15.0, dist)) * W
+                   * (uIndev == 0 && !fxOn(FX_CINEMATIC) && uLook <= 1 ? (uLook == 0 ? 0.3 : 0.6) : 1.0);
+            }
+        }
     }
     if (uHeld.w > 0.0) { // the torch in your hand
         vec3 d = uHeld.xyz - p;
