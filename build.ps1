@@ -5,7 +5,15 @@
 # VkBridge loads it in a class loader of its own.
 param([string]$Version = '1.0.0')
 $ErrorActionPreference = 'Stop'
-$jdk = 'C:\Program Files\Eclipse Adoptium\jdk-25.0.4.101-hotspot\bin'
+$jdk = $null
+if ($env:JAVA_HOME -and (Test-Path "$env:JAVA_HOME\bin\javac.exe")) {
+    $jdk = "$env:JAVA_HOME\bin"
+} else {
+    $cand = Get-ChildItem 'C:\Program Files\Eclipse Adoptium\jdk-*\bin\javac.exe','C:\Program Files\Java\jdk-*\bin\javac.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+    if ($cand) { $jdk = $cand.DirectoryName }
+    elseif (Get-Command javac.exe -ErrorAction SilentlyContinue) { $jdk = Split-Path (Get-Command javac.exe).Source }
+}
+if (-not $jdk -or -not (Test-Path "$jdk\javac.exe")) { throw "No JDK with javac.exe found; set JAVA_HOME." }
 $lib = "$env:USERPROFILE\Desktop\MultiMC\libraries"
 $cp = @("$lib\org\mcphackers\launchwrapper\1.3.0\launchwrapper-1.3.0.jar",
         "$lib\org\ow2\asm\asm\9.10.1\asm-9.10.1.jar",
@@ -52,7 +60,9 @@ foreach ($g in @(@{ name = 'indev'; jar = "$lib\com\mojang\minecraft\in-20100223
                  @{ name = 'classic'; jar = "$lib\com\mojang\minecraft\c0.30-s-1858\minecraft-c0.30-s-1858-client.jar" })) {
   $n = $g.name
   $named = "$root\build\$n-named.jar"
+  $ErrorActionPreference = 'Continue'
   & "$jdk\java.exe" -cp $remapCp "$root\tools\Remap.java" named $g.jar "$root\bots\$n.mappings" $named 2>$null
+  $ErrorActionPreference = 'Stop'
   if ($LASTEXITCODE -ne 0) { throw "remap ($n, named) failed" }
   $bsrc = "$root\build\bots-$n-src"; $bcls = "$root\build\bots-$n-classes"
   Remove-Item -Recurse -Force $bsrc, $bcls -ErrorAction SilentlyContinue
@@ -64,7 +74,9 @@ foreach ($g in @(@{ name = 'indev'; jar = "$lib\com\mojang\minecraft\in-20100223
   }
   & "$jdk\javac.exe" --release 8 -nowarn -Xlint:-options -encoding UTF-8 -cp "$named;$lwjgl2" -d $bcls (Get-ChildItem $bsrc -Filter *.java | ForEach-Object FullName)
   if ($LASTEXITCODE -ne 0) { throw "javac (bots, $n) failed" }
+  $ErrorActionPreference = 'Continue'
   & "$jdk\java.exe" -cp $remapCp "$root\tools\Remap.java" back $g.jar "$root\bots\$n.mappings" $bcls "com/mrmcclean/classicpt/bots/$n/Compat" 2>$null
+  $ErrorActionPreference = 'Stop'
   if ($LASTEXITCODE -ne 0) { throw "remap ($n, back) failed" }
   Copy-Item -Recurse "$bcls\com" "$root\build\classes\" -Force
   # Classic PT's settings screen (gui\, the game's own screen class): built the same way, package gui.<game>
@@ -77,7 +89,9 @@ foreach ($g in @(@{ name = 'indev'; jar = "$lib\com\mojang\minecraft\in-20100223
   }
   & "$jdk\javac.exe" --release 8 -nowarn -Xlint:-options -encoding UTF-8 -cp "$named;$lwjgl2;$root\build\classes" -d $gcls (Get-ChildItem $gsrc -Filter *.java | ForEach-Object FullName)
   if ($LASTEXITCODE -ne 0) { throw "javac (gui, $n) failed" }
-  & "$jdk\java.exe" -cp $remapCp "$root\tools\Remap.java" back $g.jar "$root\bots\$n.mappings" $gcls "com/mrmcclean/classicpt/gui/$n/Compat"
+  $ErrorActionPreference = 'Continue'
+  & "$jdk\java.exe" -cp $remapCp "$root\tools\Remap.java" back $g.jar "$root\bots\$n.mappings" $gcls "com/mrmcclean/classicpt/gui/$n/Compat" 2>$null
+  $ErrorActionPreference = 'Stop'
   if ($LASTEXITCODE -ne 0) { throw "remap ($n, gui back) failed" }
   Copy-Item -Recurse "$gcls\com" "$root\build\classes\" -Force
 }
