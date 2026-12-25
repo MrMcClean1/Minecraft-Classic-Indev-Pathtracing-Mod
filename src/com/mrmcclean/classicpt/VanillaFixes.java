@@ -192,6 +192,16 @@ public final class VanillaFixes {
         } catch (Throwable ignored) {}
     }
 
+    private static java.io.File resolveResourcesDir(java.io.File fallback) {
+        String override = System.getProperty("pt.resourcesDir");
+        if (override == null || override.trim().isEmpty()) override = System.getenv("MINECRAFT_RESOURCES_DIR");
+        if (override != null && !override.trim().isEmpty()) {
+            java.io.File custom = new java.io.File(override.trim());
+            if (custom.isDirectory()) return custom;
+        }
+        return fallback;
+    }
+
     /**
      * Audio Fix (Classic 0.30): Loads all local sound/music files from .minecraft/resources/ immediately
      * instead of silently failing on dead http://www.minecraft.net/resources/.
@@ -201,7 +211,7 @@ public final class VanillaFixes {
             java.lang.reflect.Field dirF = resThread.getClass().getDeclaredField("b");
             java.lang.reflect.Field mcF = resThread.getClass().getDeclaredField("c");
             dirF.setAccessible(true); mcF.setAccessible(true);
-            java.io.File dir = (java.io.File) dirF.get(resThread);
+            java.io.File dir = resolveResourcesDir((java.io.File) dirF.get(resThread));
             Object mc = mcF.get(resThread);
             if (dir == null || !dir.isDirectory() || mc == null) return;
             java.lang.reflect.Field smF = mc.getClass().getDeclaredField("s");
@@ -234,7 +244,7 @@ public final class VanillaFixes {
             java.lang.reflect.Field dirF = resThread.getClass().getDeclaredField("a");
             java.lang.reflect.Field mcF = resThread.getClass().getDeclaredField("b");
             dirF.setAccessible(true); mcF.setAccessible(true);
-            java.io.File dir = (java.io.File) dirF.get(resThread);
+            java.io.File dir = resolveResourcesDir((java.io.File) dirF.get(resThread));
             Object mc = mcF.get(resThread);
             if (dir == null || !dir.isDirectory() || mc == null) return;
             java.lang.reflect.Field smF = mc.getClass().getDeclaredField("x");

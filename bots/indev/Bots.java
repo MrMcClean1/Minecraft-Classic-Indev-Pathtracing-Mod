@@ -214,7 +214,7 @@ public final class Bots {
                 for (BotEntity b : bots(w)) { used.add(b.botName().toLowerCase(Locale.ROOT)); if (b.owner.equals(p.name)) mineCount++; }
                 if (mineCount >= BotConfig.maxBotsPerPlayer) { tell(p, "You have " + mineCount + " bots already (maxBotsPerPlayer)."); return; }
                 String name = a.length > 1 ? a[1].replaceAll("[^A-Za-z0-9_]", "") : null;
-                if (name == null || name.isEmpty()) for (String n : Orders.NAMES) if (!used.contains(n.toLowerCase(Locale.ROOT))) { name = n; break; }
+                if (name == null || name.isEmpty()) for (String n : BotConfig.botNames) if (!used.contains(n.toLowerCase(Locale.ROOT))) { name = n; break; }
                 if (name == null || used.contains(name.toLowerCase(Locale.ROOT))) { tell(p, "That name is taken."); return; }
                 BotEntity b = factory.apply(w);
                 b.setBotName(name);
