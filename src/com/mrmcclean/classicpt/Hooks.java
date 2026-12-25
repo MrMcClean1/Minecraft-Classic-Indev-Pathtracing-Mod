@@ -49,6 +49,7 @@ public final class Hooks {
         }
         try {
             if (setup(owner)) {
+                VanillaFixes.onFrame(game);
                 Test.frame();
                 Museum.frame(game);
                 if (tracer.settings.frameGeneration) VkBridge.presentFrame(tracer.settings, game.width(), game.height()); // NVIDIA Frame Generation

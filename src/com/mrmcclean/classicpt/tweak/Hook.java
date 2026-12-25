@@ -21,6 +21,7 @@ import org.objectweb.asm.tree.*;
  */
 public class Hook implements Injection, Opcodes {
     static final String HOOKS = "com/mrmcclean/classicpt/Hooks";
+    static final String FIXES = "com/mrmcclean/classicpt/VanillaFixes";
 
     static final String[][] TARGETS = {
             // class, method, descriptor, HUD class, HUD method, HUD descriptor
@@ -205,12 +206,108 @@ public class Hook implements Injection, Opcodes {
     private static AbstractInsnNode prev(AbstractInsnNode n) { do n = n.getPrevious(); while (n != null && n.getOpcode() < 0); return n; }
     private static AbstractInsnNode next(AbstractInsnNode n) { do n = n.getNext(); while (n != null && n.getOpcode() < 0); return n; }
 
+    /**
+     * Phase A Vanilla Bugfix ASM hooks for Classic 0.30 (CL-01..CL-04) and Indev 20100223 (IN-01..IN-06).
+     * 100% multiplayer compatible (Classic netSetTile + SP setTile + explosion + Arrow tick).
+     */
+    private static void hookVanillaFixes(ClassNodeSource source) {
+        int patched = 0;
+        // 1. Classic 0.30 Level: CL-01 isLightBlocker + CL-02 setTile/netSetTile sponge refresh + CL-03 explode refresh
+        ClassNode lvl = source.getClass("com/mojang/minecraft/level/Level");
+        if (lvl != null) {
+            boolean dirty = false;
+            for (MethodNode m : lvl.methods) {
+                if (m.name.equals("isLightBlocker") && m.desc.equals("(III)Z")) {
+                    InsnList l = new InsnList();
+                    l.add(new VarInsnNode(ALOAD, 0));
+                    l.add(new VarInsnNode(ILOAD, 1));
+                    l.add(new VarInsnNode(ILOAD, 2));
+                    l.add(new VarInsnNode(ILOAD, 3));
+                    l.add(new MethodInsnNode(INVOKESTATIC, FIXES, "classicIsLightBlocker", "(Ljava/lang/Object;III)Z", false));
+                    l.add(new InsnNode(IRETURN));
+                    m.instructions.insert(l);
+                    m.maxStack = Math.max(m.maxStack, 4);
+                    dirty = true;
+                    patched++;
+                } else if ((m.name.equals("setTile") || m.name.equals("netSetTile")) && m.desc.equals("(IIII)Z")) {
+                    for (AbstractInsnNode n = m.instructions.getFirst(); n != null; n = n.getNext()) {
+                        if (n.getOpcode() == IRETURN) {
+                            InsnList l = new InsnList();
+                            l.add(new VarInsnNode(ALOAD, 0));
+                            l.add(new VarInsnNode(ILOAD, 1));
+                            l.add(new VarInsnNode(ILOAD, 2));
+                            l.add(new VarInsnNode(ILOAD, 3));
+                            l.add(new VarInsnNode(ILOAD, 4));
+                            l.add(new MethodInsnNode(INVOKESTATIC, FIXES, "afterClassicBlockChange", "(Ljava/lang/Object;IIII)V", false));
+                            m.instructions.insertBefore(n, l);
+                        }
+                    }
+                    m.maxStack = Math.max(m.maxStack, 5);
+                    dirty = true;
+                    patched++;
+                } else if (m.name.equals("explode") && m.desc.equals("(Lcom/mojang/minecraft/Entity;FFFF)V")) {
+                    for (AbstractInsnNode n = m.instructions.getFirst(); n != null; n = n.getNext()) {
+                        if (n.getOpcode() == RETURN) {
+                            InsnList l = new InsnList();
+                            l.add(new VarInsnNode(ALOAD, 0));
+                            l.add(new VarInsnNode(FLOAD, 2));
+                            l.add(new VarInsnNode(FLOAD, 3));
+                            l.add(new VarInsnNode(FLOAD, 4));
+                            l.add(new VarInsnNode(FLOAD, 5));
+                            l.add(new MethodInsnNode(INVOKESTATIC, FIXES, "afterClassicExplode", "(Ljava/lang/Object;FFFF)V", false));
+                            m.instructions.insertBefore(n, l);
+                        }
+                    }
+                    m.maxStack = Math.max(m.maxStack, 5);
+                    dirty = true;
+                    patched++;
+                }
+            }
+            if (dirty) source.overrideClass(lvl);
+        }
+
+        // 2. Classic 0.30 Arrow: CL-04 stuck-arrow lifetime cap
+        ClassNode arrow = source.getClass("com/mojang/minecraft/item/Arrow");
+        if (arrow != null) {
+            for (MethodNode m : arrow.methods) {
+                if (m.name.equals("tick") && m.desc.equals("()V")) {
+                    InsnList l = new InsnList();
+                    l.add(new VarInsnNode(ALOAD, 0));
+                    l.add(new MethodInsnNode(INVOKESTATIC, FIXES, "tickClassicArrow", "(Ljava/lang/Object;)V", false));
+                    m.instructions.insert(l);
+                    m.maxStack = Math.max(m.maxStack, 2);
+                    source.overrideClass(arrow);
+                    patched++;
+                    break;
+                }
+            }
+        }
+
+        // 3. Indev HUD: IN-02 new-world inventory icon darkening GL color reset
+        ClassNode hud = source.getClass("net/minecraft/client/c/l");
+        if (hud != null) {
+            for (MethodNode m : hud.methods) {
+                if (m.name.equals("a") && m.desc.equals("(F)V")) {
+                    InsnList l = new InsnList();
+                    l.add(new MethodInsnNode(INVOKESTATIC, FIXES, "beforeIndevGuiRender", "()V", false));
+                    m.instructions.insert(l);
+                    source.overrideClass(hud);
+                    patched++;
+                    break;
+                }
+            }
+        }
+
+        System.out.println("[ClassicPT] vanilla bugfix hooks installed: " + patched);
+    }
+
     @Override
     public boolean apply(ClassNodeSource source, LaunchConfig config) {
         hookLoader(source);
         hookArrowKey(source);
         hookInventory(source);
         hookWorld(source);
+        hookVanillaFixes(source);
         for (String[] t : TARGETS) {
             ClassNode cn = source.getClass(t[0]);
             if (cn == null) continue;
