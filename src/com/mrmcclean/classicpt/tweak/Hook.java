@@ -298,6 +298,40 @@ public class Hook implements Injection, Opcodes {
             }
         }
 
+        // 4. Classic 0.30 & Indev Audio Fix: load local .minecraft/resources/ immediately instead of failing on dead minecraft.net
+        ClassNode cRes = source.getClass("com/mojang/minecraft/c");
+        if (cRes != null) {
+            for (MethodNode m : cRes.methods) {
+                if (m.name.equals("run") && m.desc.equals("()V")) {
+                    InsnList l = new InsnList();
+                    l.add(new VarInsnNode(ALOAD, 0));
+                    l.add(new MethodInsnNode(INVOKESTATIC, FIXES, "loadLocalClassicResources", "(Ljava/lang/Object;)V", false));
+                    l.add(new InsnNode(RETURN));
+                    m.instructions.insert(l);
+                    m.maxStack = Math.max(m.maxStack, 2);
+                    source.overrideClass(cRes);
+                    patched++;
+                    break;
+                }
+            }
+        }
+        ClassNode iRes = source.getClass("net/minecraft/client/j");
+        if (iRes != null) {
+            for (MethodNode m : iRes.methods) {
+                if (m.name.equals("run") && m.desc.equals("()V")) {
+                    InsnList l = new InsnList();
+                    l.add(new VarInsnNode(ALOAD, 0));
+                    l.add(new MethodInsnNode(INVOKESTATIC, FIXES, "loadLocalIndevResources", "(Ljava/lang/Object;)V", false));
+                    l.add(new InsnNode(RETURN));
+                    m.instructions.insert(l);
+                    m.maxStack = Math.max(m.maxStack, 2);
+                    source.overrideClass(iRes);
+                    patched++;
+                    break;
+                }
+            }
+        }
+
         System.out.println("[ClassicPT] vanilla bugfix hooks installed: " + patched);
     }
 

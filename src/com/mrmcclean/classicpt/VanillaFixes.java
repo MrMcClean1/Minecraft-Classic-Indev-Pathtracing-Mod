@@ -193,6 +193,90 @@ public final class VanillaFixes {
     }
 
     /**
+     * Audio Fix (Classic 0.30): Loads all local sound/music files from .minecraft/resources/ immediately
+     * instead of silently failing on dead http://www.minecraft.net/resources/.
+     */
+    public static void loadLocalClassicResources(Object resThread) {
+        try {
+            java.lang.reflect.Field dirF = resThread.getClass().getDeclaredField("b");
+            java.lang.reflect.Field mcF = resThread.getClass().getDeclaredField("c");
+            dirF.setAccessible(true); mcF.setAccessible(true);
+            java.io.File dir = (java.io.File) dirF.get(resThread);
+            Object mc = mcF.get(resThread);
+            if (dir == null || !dir.isDirectory() || mc == null) return;
+            java.lang.reflect.Field smF = mc.getClass().getDeclaredField("s");
+            smF.setAccessible(true);
+            Object sm = smF.get(mc);
+            if (sm == null) return;
+            java.lang.reflect.Method addSound = sm.getClass().getMethod("a", java.io.File.class, String.class);
+            java.lang.reflect.Method addMusic = sm.getClass().getMethod("a", String.class, java.io.File.class);
+            walkResources(dir, "", (cat, rel, file) -> {
+                try {
+                    if ("sound".equalsIgnoreCase(cat) || "newsound".equalsIgnoreCase(cat)) {
+                        addSound.invoke(sm, file, rel);
+                    } else if ("music".equalsIgnoreCase(cat) || "newmusic".equalsIgnoreCase(cat)) {
+                        addMusic.invoke(sm, rel, file);
+                    }
+                } catch (Throwable ignored) {}
+            });
+            System.out.println("[ClassicPT] Loaded local Classic audio resources from " + dir.getAbsolutePath());
+        } catch (Throwable t) {
+            System.out.println("[ClassicPT] Local Classic audio load skipped: " + t);
+        }
+    }
+
+    /**
+     * Audio Fix (Indev in-20100223): Loads all local sound/music files from .minecraft/resources/ immediately
+     * instead of silently failing on dead http://www.minecraft.net/resources/.
+     */
+    public static void loadLocalIndevResources(Object resThread) {
+        try {
+            java.lang.reflect.Field dirF = resThread.getClass().getDeclaredField("a");
+            java.lang.reflect.Field mcF = resThread.getClass().getDeclaredField("b");
+            dirF.setAccessible(true); mcF.setAccessible(true);
+            java.io.File dir = (java.io.File) dirF.get(resThread);
+            Object mc = mcF.get(resThread);
+            if (dir == null || !dir.isDirectory() || mc == null) return;
+            java.lang.reflect.Field smF = mc.getClass().getDeclaredField("x");
+            smF.setAccessible(true);
+            Object sm = smF.get(mc);
+            if (sm == null) return;
+            java.lang.reflect.Method addSound = sm.getClass().getMethod("a", String.class, java.io.File.class);
+            java.lang.reflect.Method addMusic = sm.getClass().getMethod("b", String.class, java.io.File.class);
+            walkResources(dir, "", (cat, rel, file) -> {
+                try {
+                    if ("sound".equalsIgnoreCase(cat) || "newsound".equalsIgnoreCase(cat)) {
+                        addSound.invoke(sm, rel, file);
+                    } else if ("music".equalsIgnoreCase(cat) || "newmusic".equalsIgnoreCase(cat)) {
+                        addMusic.invoke(sm, rel, file);
+                    }
+                } catch (Throwable ignored) {}
+            });
+            System.out.println("[ClassicPT] Loaded local Indev audio resources from " + dir.getAbsolutePath());
+        } catch (Throwable t) {
+            System.out.println("[ClassicPT] Local Indev audio load skipped: " + t);
+        }
+    }
+
+    private interface ResSink { void accept(String category, String relPath, java.io.File file); }
+
+    private static void walkResources(java.io.File dir, String prefix, ResSink sink) {
+        java.io.File[] list = dir.listFiles();
+        if (list == null) return;
+        for (java.io.File f : list) {
+            if (f.isDirectory()) {
+                walkResources(f, prefix + f.getName() + "/", sink);
+            } else if (f.isFile()) {
+                String full = prefix + f.getName();
+                int slash = full.indexOf('/');
+                if (slash > 0) {
+                    sink.accept(full.substring(0, slash), full.substring(slash + 1), f);
+                }
+            }
+        }
+    }
+
+    /**
      * IN-01 (slab/stair black shadow pockets) & IN-06 (Indev pickaxe/axe effectiveness gaps).
      * Runs once after Indev's Block/Item static registries finish initializing.
      */
