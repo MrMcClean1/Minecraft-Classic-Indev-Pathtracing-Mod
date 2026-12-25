@@ -86,6 +86,8 @@ final class Settings {
     boolean startOn = true;
     /** Optional effects: sun shafts, snow/ore sparkle, solid (Fast) leaves, cinematic shaders, distant horizon terrain (on by default). */
     boolean godRays = false, snowSparkle = false, fastLeaves = false, cinematic = false, farTerrain = true;
+    /** Inventory Tweaks QoL (shift-click crafting/chests, drag spread, double-click gather, R/middle-click sort; on by default). */
+    boolean invTweaks = true;
 
     boolean isCinematic() { return cinematic || look == 3; }
 
@@ -194,6 +196,8 @@ final class Settings {
         snowSparkle = b(p, "fx.snowSparkle", snowSparkle);
         cinematic = b(p, "fx.cinematic", cinematic);
         farTerrain = b(p, "fx.farTerrain", farTerrain);
+        invTweaks = b(p, "invTweaks", invTweaks);
+        syncInvTweaksFile();
         if (p.getProperty("leaves") != null) fastLeaves = "fast".equalsIgnoreCase(p.getProperty("leaves").trim());
         renderScale = Math.max(0.25f, Math.min(1f, renderScale));
         if ("off".equalsIgnoreCase(up)) renderScale = 1f; // the others' "off": native size
@@ -215,6 +219,8 @@ final class Settings {
         p.setProperty("clouds", "" + clouds); p.setProperty("heldLights", heldLight ? "2" : "0");
         p.setProperty("upscaler", upscaler == UPSCALER_DLSS ? "dlss" : upscaler == UPSCALER_FSR ? "fsr" : "basic"); p.setProperty("lowLatency", "" + lowLatency);
         p.setProperty("enabled", "" + startOn); p.setProperty("fx.godRays", "" + godRays); p.setProperty("fx.snowSparkle", "" + snowSparkle); p.setProperty("fx.cinematic", "" + cinematic); p.setProperty("fx.farTerrain", "" + farTerrain);
+        p.setProperty("invTweaks", "" + invTweaks);
+        syncInvTweaksFile();
         p.setProperty("leaves", fastLeaves ? "fast" : "fancy");
         p.setProperty("rayReconstruction", "" + rayReconstruction); p.setProperty("frameGeneration", "" + frameGeneration);
         p.setProperty("photo.enabled", "" + photoEnabled); p.setProperty("photo.samples", "" + photoSamples); p.setProperty("photo.aperture", "" + photoAperture);
@@ -231,6 +237,20 @@ final class Settings {
             o.close();
         } catch (Exception ignored) {
         }
+    }
+
+    private void syncInvTweaksFile() {
+        try {
+            File f = new File("config", "inventorycontrols.properties");
+            Properties ip = new Properties();
+            if (f.isFile()) try (FileInputStream in = new FileInputStream(f)) { ip.load(in); } catch (Exception ignored) {}
+            ip.setProperty("enabled", "" + invTweaks);
+            if (f.getParentFile() != null) f.getParentFile().mkdirs();
+            try (FileOutputStream out = new FileOutputStream(f)) { ip.store(out, "Inventory Tweaks QoL controls (synced with classicpt.properties)"); } catch (Exception ignored) {}
+            // Update live Indev InvControls if loaded in the Indev classloader
+            Class<?> c = Class.forName("com.mrmcclean.classicpt.bots.InvControls", false, Settings.class.getClassLoader());
+            c.getField("enabled").setBoolean(null, invTweaks);
+        } catch (Throwable ignored) {}
     }
 
     private static int i(Properties p, String k, int d) { try { return Integer.parseInt(p.getProperty(k).trim()); } catch (Exception e) { return d; } }

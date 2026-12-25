@@ -134,6 +134,7 @@ public final class SettingsUi {
             l.add(button(new Label() { public String get() { return "Leaves: " + (st.fastLeaves ? "Fast" : "Fancy"); } }, new Step() { public void by(int d) { st.fastLeaves = !st.fastLeaves; } }));
             l.add(slider(new Label() { public String get() { return "Fog: " + (st.fogDistance <= 0 ? "OFF" : Math.round(st.fogDistance) + " blocks"); } },
                     0f, 512f, 16f, new Get() { public float get() { return st.fogDistance; } }, new Set() { public void to(float v) { st.fogDistance = v; } }));
+            l.add(toggle("Inventory tweaks", new Get() { public float get() { return st.invTweaks ? 1 : 0; } }, new Set() { public void to(float v) { st.invTweaks = v > 0; } }));
         } else if (page == RTX) {
             l.add(button(new Label() { public String get() { return "DLSS: " + (st.upscaler == Settings.UPSCALER_DLSS ? "ON, " + dlssMode() : "OFF"); } },
                     new Step() { public void by(int d) { st.upscaler = st.upscaler == Settings.UPSCALER_DLSS ? Settings.UPSCALER_BASIC : Settings.UPSCALER_DLSS; } }));
