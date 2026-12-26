@@ -24,7 +24,7 @@ public final class SettingsUi {
 
     private static final int MAIN = 0, EFFECTS = 1, RTX = 2, PHOTO = 3;
     private static final String[] TITLES = {"Path Tracer Settings", "Effects", "NVIDIA RTX", "Photo, time-lapse"};
-    private static final int BW = 150, BH = 20, GAP = 4, ROW = BH + 2;
+    private static final int MAX_PANEL_W = 316, MAX_BH = 20, MAX_ROW = 24;
 
     private int page = MAIN;
     private final List<Item> items = new ArrayList<Item>();
@@ -32,10 +32,11 @@ public final class SettingsUi {
     private Item dragging;
     private int lastW = -1, lastH = -1, lastPage = -1;
     private Item done;
+    private int curTitleY = 8, curFooterY = 228, curInfoTop = 120;
 
     /** A button (a choice stepped by clicks) or a slider (0..1 along its width). */
     private abstract static class Item {
-        int x, y, w = BW;
+        int x, y, w = 150, h = MAX_BH;
         final boolean slider;
         Item(boolean slider) { this.slider = slider; }
         abstract String label();
@@ -43,7 +44,7 @@ public final class SettingsUi {
         float value() { return 0; }
         void set(float v) {}
         boolean enabled() { return true; }
-        boolean in(int mx, int my) { return mx >= x && mx < x + w && my >= y && my < y + BH; }
+        boolean in(int mx, int my) { return mx >= x && mx < x + w && my >= y && my < y + h; }
     }
 
     /** The screen open now (the test drives it), or the last one. */
@@ -157,22 +158,42 @@ public final class SettingsUi {
                     new Step() { public void by(int d) { int[] o = {24, 30, 60}; int i = 1; for (int k = 0; k < o.length; k++) if (o[k] == st.timelapseFps) i = k; st.timelapseFps = o[Math.floorMod(i + d, o.length)]; } }));
             l.add(toggle("Video (ffmpeg)", new Get() { public float get() { return st.timelapseVideo ? 1 : 0; } }, new Set() { public void to(float v) { st.timelapseVideo = v > 0; } }));
         }
-        // two columns, centred; then Done (Back on the inner pages) under them (auto-compact row pitch on short windows)
+        // Responsive two-column layout computed dynamically from (w, h) so nothing overlaps at any screen size
         int rows = (l.size() + 1) / 2;
-        int extra = page == RTX ? 36 : 0;
-        int rowStep = rows > 0 ? Math.max(BH, Math.min(ROW, (h - 20 - BH - 8 - extra) / rows)) : ROW;
-        int top = Math.max(18, (h - rows * rowStep - BH - 10 - extra) / 2);
-        int left = w / 2 - BW - GAP / 2;
+        int extra = page == RTX ? 32 : 0;
+        int marginX = Math.max(4, Math.min(16, w / 32));
+        int panelW = Math.min(Math.max(120, w - 2 * marginX), MAX_PANEL_W);
+        int gapX = Math.max(2, Math.min(6, panelW / 64));
+        int colW0 = (panelW - gapX) / 2;
+        int colW1 = panelW - gapX - colW0;
+        int panelLeft = (w - panelW) / 2;
+
+        int topReserve = Math.max(14, Math.min(26, h / 10));
+        int bottomReserve = page == MAIN ? 14 : 6;
+        int totalRows = rows + 1; // option rows + Done/Back row
+        int availH = Math.max(totalRows * 13, h - topReserve - bottomReserve - extra);
+        int rowStep = Math.max(13, Math.min(MAX_ROW, availH / totalRows));
+        int gapY = rowStep >= 22 ? 4 : (rowStep >= 18 ? 2 : 1);
+        int bh = Math.max(12, Math.min(MAX_BH, rowStep - gapY));
+        int blockH = rows * rowStep + extra + bh;
+        int top = topReserve + Math.max(0, (h - topReserve - bottomReserve - blockH) / 2);
+        curTitleY = Math.max(2, (top - 8) / 2);
         for (int i = 0; i < l.size(); i++) {
             Item it = l.get(i);
-            it.x = left + (i % 2) * (BW + GAP);
+            int col = i % 2;
+            it.x = col == 0 ? panelLeft : (panelLeft + colW0 + gapX);
+            it.w = col == 0 ? colW0 : colW1;
             it.y = top + (i / 2) * rowStep;
+            it.h = bh;
             items.add(it);
         }
+        curInfoTop = top + rows * rowStep + 2;
         done = button(new Label() { public String get() { return page == MAIN ? "Done" : "Back"; } }, null);
-        done.w = 200;
-        done.x = w / 2 - 100;
-        done.y = Math.min(h - BH - 4, top + rows * rowStep + 6 + extra);
+        done.w = Math.min(panelW, 200);
+        done.h = bh;
+        done.x = (w - done.w) / 2;
+        done.y = top + rows * rowStep + extra;
+        curFooterY = Math.min(h - 10, done.y + bh + Math.max(2, (h - (done.y + bh) - 8) / 2));
         items.add(done);
     }
 
@@ -274,35 +295,36 @@ public final class SettingsUi {
 
         p.rect(0, 0, w, h, 0x90000000);
         String title = TITLES[page];
-        p.text(title, w / 2 - p.textWidth(title) / 2, 10, 0xFFFFFF);
+        p.text(title, w / 2 - p.textWidth(title) / 2, curTitleY, 0xFFFFFF);
         for (Item it : items) draw(p, it, it.in(mx, my) || it == dragging);
         if (page == RTX) rtxStatus(p, w);
         else if (page == MAIN) {
             String hint = "Left click: next, right click: back. F7 on/off, F12 this screen.";
-            p.text(hint, w / 2 - p.textWidth(hint) / 2, h - 12, 0x808080);
+            p.text(hint, w / 2 - p.textWidth(hint) / 2, curFooterY, 0x808080);
         }
         return close;
     }
 
     private static void draw(Painter p, Item it, boolean hover) {
-        int x0 = it.x, y0 = it.y, x1 = it.x + it.w, y1 = it.y + BH;
+        int x0 = it.x, y0 = it.y, x1 = it.x + it.w, y1 = it.y + it.h;
         p.rect(x0, y0, x1, y1, hover ? 0xFFFFFFFF : 0xFF000000);
         if (it.slider) {
             p.rect(x0 + 1, y0 + 1, x1 - 1, y1 - 1, 0xFF2A2A2A);
-            int kx = x0 + 1 + Math.round(it.value() * (it.w - 10));
+            int kx = x0 + 1 + Math.round(it.value() * Math.max(0, it.w - 10));
             p.rect(kx, y0 + 1, kx + 8, y1 - 1, hover ? 0xFFB0B0B0 : 0xFF8A8A8A);
         } else {
             p.rect(x0 + 1, y0 + 1, x1 - 1, y1 - 1, hover ? 0xFF6E7BB0 : 0xFF5A5A5A);
         }
         String s = it.label();
-        p.text(s, (x0 + x1) / 2 - p.textWidth(s) / 2, y0 + (BH - 8) / 2, hover ? 0xFFFFA0 : 0xE0E0E0);
+        p.text(s, (x0 + x1) / 2 - p.textWidth(s) / 2, y0 + (it.h - 8) / 2, hover ? 0xFFFFA0 : 0xE0E0E0);
     }
 
     /** What the NVIDIA side says, a line or two, under the buttons. */
     private void rtxStatus(Painter p, int w) {
         String st = VkBridge.status == null || VkBridge.status.isEmpty() ? "off" : VkBridge.status;
         if (!VkBridge.wanted(s())) st = "off (DLSS, Frame Generation or Reflex starts NVIDIA's side)";
-        int y = done.y - 34;
+        int y = curInfoTop;
+        int maxY = done.y - 10;
         List<String> lines = new ArrayList<String>();
         String line = "";
         for (String word : ("Status: " + st).split(" ")) {
@@ -310,7 +332,10 @@ public final class SettingsUi {
             else line = line.isEmpty() ? word : line + " " + word;
         }
         lines.add(line);
-        for (int i = 0; i < Math.min(3, lines.size()); i++) p.text(lines.get(i), w / 2 - p.textWidth(lines.get(i)) / 2, y + i * 10, 0xA0A0A0);
+        for (int i = 0; i < Math.min(3, lines.size()); i++) {
+            int ly = y + i * 10;
+            if (ly <= maxY) p.text(lines.get(i), w / 2 - p.textWidth(lines.get(i)) / 2, ly, 0xA0A0A0);
+        }
     }
 
     /** Escape: back to the main page; true when already there (the screen closes). */
